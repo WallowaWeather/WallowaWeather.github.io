@@ -26,6 +26,7 @@
 import { readHeader, frameRange, decodeFrame } from './grib2_frame.js';
 import { f16 } from './f16.js';
 import { regionOf } from '../../runner/regions.js';
+import { readFetch } from '../../runner/net.js';   // 1.1.1: the messages' range reads past the HTTP cache, a failed read tried twice more
 
 export const HRRR_BASE = 'https://noaa-hrrr-bdp-pds.s3.amazonaws.com/';
 export const FRAME = { r0: 689, c0: 260, rows: 304, cols: 304 };   // the Inland Northwest's (the default region)
@@ -75,7 +76,7 @@ export function hrrrTimes(t0, opts = {}) {
 
 class Ctx {
   constructor(opts) {
-    this.fetch = opts.fetch || globalThis.fetch.bind(globalThis);
+    this.fetch = readFetch(opts.fetch || globalThis.fetch.bind(globalThis), { signal: opts.signal });   // 1.1.1: runner/net.js readFetch
     this.cache = opts.cache; this.signal = opts.signal; this.raw = !!opts.raw; this.frame = hrrrFrame(opts.region);
     this.urls = []; this.bytes = 0; this.cached = 0; this.requests = 0;
     this.slots = opts.concurrency || 6; this.queue = [];

@@ -17,6 +17,26 @@ export const satelliteFor = (t0) => (t0 >= GOES19_FROM ? 'goes19' : 'goes16');
 const hourPrefix = (t) => { const d = new Date(t); return `ABI-L2-MCMIPC/${d.getUTCFullYear()}/${String(doy(t)).padStart(3, '0')}/${String(d.getUTCHours()).padStart(2, '0')}/`; };
 export const scanStart = (key) => { const p = key.split('/').pop().split('_'); return parseYjHMS(p[p.length - 3].slice(1, -1)); };
 
+/** 1.1.1: the fetch for StormScope's byte-range reads of NOAA's GOES files (ABI here, GLM in glm.js: about 1,600 a run, many of them at
+ *  once on one file). They skip the browser's HTTP cache ('no-store'): Windows Edge and Chrome keep a ranged file as one "sparse" cache
+ *  entry and fail a second read of it while another is under way (net::ERR_CACHE_OPERATION_NOT_SUPPORTED, "Failed to fetch" in the
+ *  page), which stopped every run there once the files were in the cache, and often the first one too (Nov-30-2026).
+ *  The app keeps what it decodes (layers.js), so the cache saved nothing. A read that still fails on the network, or gets a 5xx, is
+ *  tried twice more (after 0.4 s, then 0.8 s), as BEAM's reads are; a Cancel is never retried. */
+export function rangeFetch(ctx, source, { tries = 3, waitMs = 400 } = {}) {
+  return async (u, o = {}) => {
+    for (let k = 0; ; k++) {
+      let r = null;
+      try { r = await ctx.fetch(source, u, Object.assign({}, o, { cache: 'no-store' })); }
+      catch (e) { if ((ctx.signal && ctx.signal.aborted) || (e && e.name === 'AbortError') || k >= tries - 1) throw e; }
+      if (r && (r.status < 500 || k >= tries - 1)) return r;
+      if (r) { try { await r.arrayBuffer(); } catch (e) { /* the body of a 5xx: dropped */ } }
+      await new Promise((res) => setTimeout(res, waitMs * (k + 1)));
+      if (ctx.signal && ctx.signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    }
+  };
+}
+
 /** the file GOES._get_s3_path picks for time t among the hour listing */
 export function pickGoesFile(listing, t) {
   const files = listing.filter((o) => o.key.includes('OR_ABI-L2-MCMIPC'));
@@ -63,7 +83,7 @@ export async function fetchGoes(ctx, t0, tile, tl, grid, { nIn = 6, stepMin = 10
     const obj = pickGoesFile(lists.get(hourPrefix(t)) || [], t);
     if (!obj) throw Object.assign(new Error(`no GOES ${sat} CONUS file in ${hourPrefix(t)}`), { code: 'GOES_MISSING' });
     const st = ctx.stat('goes');
-    const src = httpSource(objectUrl(bucket, obj.key), { fetchFn: (u, o) => ctx.fetch('goes', u, o), onBytes: (b) => ctx.count('goes', b), prefetch, prefetchTail, page, size: obj.size });
+    const src = httpSource(objectUrl(bucket, obj.key), { fetchFn: rangeFetch(ctx, 'goes'), onBytes: (b) => ctx.count('goes', b), prefetch, prefetchTail, page, size: obj.size });
     const f = await H5File.open(src);
     await Promise.all(bands.map(async (b, bi) => {
       const ds = await f.dataset(b), [attrs, chunks] = await Promise.all([ds.attrs(), ds.chunks()]);

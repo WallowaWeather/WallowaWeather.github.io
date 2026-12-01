@@ -82,6 +82,23 @@ export function summaryAt(res, lat, lon, now = Date.now()) {
   if (res.snow > 0.2) s.snowNote = 'The radar shows snow here; the nowcast shows it as rain.';
   return s;
 }
+/** 1.1.1: true when a run has nothing to draw anywhere on its map: no rain or snow at the map's first colour (colors.js MIN_RATE, 0.1
+ *  mm/h) in any of its frames (the average, its pattern and the one possible future), and none on the radar it started from. The card
+ *  then says so in words: a StormScope run over dry country left a blank map under "Rain is unlikely here", which read as a run that had
+ *  not worked (Nov-30-2026). A run still coming in (ready < frames) is never called empty */
+export function emptyRun(res, minRate = 0.1) {
+  if (!res || !res.size || (res.ready != null && res.spec && res.ready < res.spec.frames)) return false;
+  const q = minRate * 64;   // the frames hold 1/64 mm/h
+  for (const f of [res.mean, res.pmm, res.one]) if (f) for (let i = 0; i < f.length; i++) if (f[i] >= q) return false;
+  if (res.now) for (let i = 0; i < res.now.length; i++) if (res.now[i] >= minRate) return false;
+  return true;
+}
+/** 1.1.1: the card's words for an empty run, with how far its map reaches from the place (half its width, in miles to the nearest 10:
+ *  StormScope's 512 km map is about 160 miles each way, DGMR's 256 km one about 80) */
+export function emptyWords(res) {
+  const mi = Math.max(10, Math.round((res.size * res.km) / 2 / 1.609344 / 10) * 10);
+  return `No rain or snow within about ${mi} miles of here, now or in the next 90 minutes: nothing to show on the map.`;
+}
 /** the outline of each box (lat / lon corners) for the map */
 /** the edge of the area a run forecasts (the map's dashed line: where the nowcast stops) - ONE ring around the whole area. The v018
  *  review (a phone screenshot): a wider-area run is 9 overlapping boxes, and drawing each box's edge put lines right through the place */

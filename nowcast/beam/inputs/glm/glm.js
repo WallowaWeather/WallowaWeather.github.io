@@ -101,14 +101,16 @@ function makeNet(opts) {
   const fetchFn = opts.fetch || ((u, o) => globalThis.fetch(u, o)), urls = new Set(); let bytes = 0, requests = 0;
   return {
     urls, get bytes() { return bytes; }, get requests() { return requests; },
-    /** GET (optionally a byte range [a, b)) -> { status, u8 }; retries network errors and 5xx twice */
+    /** GET (optionally a byte range [a, b)) -> { status, u8 }; retries network errors and 5xx twice. 1.1.1: a byte range goes past the
+     *  browser's HTTP cache ('no-store', as runner/net.js readFetch says why: Windows Edge and Chrome fail overlapping range reads of a
+     *  cached file) */
     async get(url, range, extra = {}) {
       urls.add(url);
       for (let k = 0; ; k++) {
         let r;
         try {
           requests++;
-          r = await fetchFn(url, { ...extra, signal: opts.signal, headers: range ? { Range: `bytes=${range[0]}-${range[1] - 1}` } : undefined });
+          r = await fetchFn(url, { ...(range ? { cache: 'no-store' } : {}), ...extra, signal: opts.signal, headers: range ? { Range: `bytes=${range[0]}-${range[1] - 1}` } : undefined });
           if (r.status >= 500 && k < 2) { try { await r.arrayBuffer(); } catch (e) { /* drop */ } await sleep(400 * (k + 1)); continue; }
           if (!r.ok) { try { await r.arrayBuffer(); } catch (e) { /* drop */ } return { status: r.status, u8: new Uint8Array(0) }; }
           const u8 = new Uint8Array(await r.arrayBuffer()); bytes += u8.length;

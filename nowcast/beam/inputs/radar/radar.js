@@ -25,6 +25,7 @@ import { readGrib2, decodePngRowsSync, gunzip, codeAt, pngHeader } from '../../s
 import { makeCtx, s3List, objectUrl, ymd, hms } from '../../../stormscope/prep/s3.js';
 import { hrrrLatLon } from '../../../stormscope/lcc.js';
 import { regionOf, frameKey } from '../../runner/regions.js';
+import { readFetch } from '../../runner/net.js';   // 1.1.1: a failed MRMS download tried twice more
 
 /** the Inland Northwest's frame (the default region): rows 689-992 and columns 260-563 of the full HRRR grid (rows from the south
  *  edge), 304 x 304. Every region's frame: runner/regions.js */
@@ -237,6 +238,7 @@ export async function buildRadar(t0, opts = {}) {
   const lookup = opts.lookup || mrmsLookup('f64', region);
   const fetchFn = opts.fetch || ((u, o) => globalThis.fetch(u, o));
   const ctx = makeCtx({ fetchFn, signal });
+  const objFetch = readFetch((u, o) => ctx.fetch('mrms', u, o), { signal });   // 1.1.1: the files' downloads (the listings as before)
   const needs = radarNeeds(T0), ch = {}, missing = [], files = [], urls = [];
   const stats = { listBytes: 0, objectBytes: 0, cachedRawBytes: 0, decodedHits: 0, rawHits: 0, downloads: 0, decodes: 0, listMs: 0, netMs: 0, decodeMs: 0 };
   const clock = () => (globalThis.performance || Date).now();
@@ -289,7 +291,7 @@ export async function buildRadar(t0, opts = {}) {
       if (!gz) {
         const tNet = clock();
         try {
-          const r = await ctx.fetch('mrms', url);
+          const r = await objFetch(url);
           if (!r.ok) throw err('HTTP', `answered ${r.status}`);
           gz = new Uint8Array(await r.arrayBuffer()); bytes = gz.length; ctx.count('mrms', gz.length); stats.objectBytes += gz.length; stats.downloads++;
           stats.netMs += clock() - tNet;

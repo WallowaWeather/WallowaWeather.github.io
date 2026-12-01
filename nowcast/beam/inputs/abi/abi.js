@@ -17,6 +17,7 @@ import { H5File, httpSource } from '../../../stormscope/prep/hdf5.js';
 import { hrrrLatLon } from '../../../stormscope/lcc.js';
 import { s3List, makeCtx, objectUrl } from '../../../stormscope/prep/s3.js';
 import { regionOf, frameKey } from '../../runner/regions.js';
+import { readFetch } from '../../runner/net.js';   // 1.1.1: the scans' range reads past the HTTP cache, a failed read tried twice more
 
 export const FRAME = { row0: 689, col0: 260, S: 304 };   // the Inland Northwest's frame in the full HRRR grid (rows from the south); every region's: regions.js
 export const LAGS = [0, 10, 30];                          // minutes before t0: bt, bt 10 min ago, bt 30 min ago
@@ -240,7 +241,7 @@ export async function buildABI(t0, opts = {}) {
   const now = opts.now ?? Date.now(), T0 = t0.getTime(), region = regionOf(opts.region);
   const ctx = makeCtx({ fetchFn, signal });
   ctx.urls = [];
-  const missing = [], scans = [], urls = ctx.urls;
+  const missing = [], scans = [], urls = ctx.urls, scanFetch = readFetch(fetchFn, { signal });   // 1.1.1 (runner/net.js readFetch)
   let bytes = 0;
   const frames = await Promise.all(LAGS.map(async (lag) => {
     const t = T0 - lag * MIN, info = { lag };
@@ -256,7 +257,7 @@ export async function buildABI(t0, opts = {}) {
         if (hit && hit.byteLength === N) { info.from = 'cache'; return new Uint8Array(hit); }
       }
       urls.push(url);
-      const r = await readScan(url, s.size, bucketFor(t), { fetchFn, signal, region, onBytes: (n) => { bytes += n; } });
+      const r = await readScan(url, s.size, bucketFor(t), { fetchFn: scanFetch, signal, region, onBytes: (n) => { bytes += n; } });
       Object.assign(info, { from: 'net', bytes: r.bytes, requests: r.requests, chunks: r.chunks, layout: r.layout });
       if (cache) await cache.set(id, r.q.slice().buffer);
       return r.q;

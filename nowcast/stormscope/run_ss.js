@@ -40,10 +40,14 @@ export async function runStormScope({ engine, lat, lon, label = '', now = Date.n
   // v057: the layers kept fresh while the screen is up: only what is missing is fetched (usually nothing), then a 0.05 s assembly
   let prep = null, fetched = null;
   if (layers) { try {
-    const st = layers.status(), tt = tileFor(lat, lon, { grid }), sameTile = layers.tileKey === `${tt.y0},${tt.x0},${tt.h},${tt.w}`;
+    const st = layers.status(), tt = tileFor(lat, lon, { grid }), key = `${tt.y0},${tt.x0},${tt.h},${tt.w}`, sameTile = layers.tileKey === key;
     const fresh = st && st.ready && sameTile && Date.now() - st.lastAt < 60e3;   // this place's tile, refreshed under a minute ago: as is
     if (!fresh) fetched = await layers.ensure({ lat, lon, signal, onProgress: dataP });
-    prep = layers.assemble(); } catch (e) { if (e && e.name === 'AbortError') throw e; prep = null; } }
+    // 1.1.1: layers.js hands a second caller the refresh already under way, and that can be the last place's (a run right after the map
+    // moved to another county, its old layers still coming in): then this place's own now; never another place's inputs (they drew an
+    // empty map here and "Rain is unlikely", whatever the radar showed)
+    if (layers.tileKey !== key) fetched = await layers.ensure({ lat, lon, signal, onProgress: dataP });
+    prep = layers.tileKey === key ? layers.assemble() : null; } catch (e) { if (e && e.name === 'AbortError') throw e; prep = null; } }
   if (!prep) prep = await prepareStormScope({ lat, lon, grid, signal, onProgress: dataP });
   else prep.bytes = { mrms: 0, goes: 0, glm: 0, cached: true, fetchedNow: fetched ? fetched.bytes : 0 }, prep.ms = Object.assign(prep.ms, { layers: fetched ? fetched.ms : 0 });
   const tile = prep.tile, H = tile.y1 - tile.y0, W = tile.x1 - tile.x0, HW = H * W, nF = STORMSCOPE.outputs.frames;   // 200 or 204 a side

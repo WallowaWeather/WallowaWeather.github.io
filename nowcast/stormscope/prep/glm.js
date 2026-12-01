@@ -11,6 +11,7 @@
 // fetchGlm(ctx, t0, tile, tl, grid, {mode: 'range' | 'whole'}) -> { values: Float32Array [6][n] counts, hist, files, events }
 import { H5File, httpSource, bytesSource } from './hdf5.js';
 import { s3List, s3Get, objectUrl, doy, hourStart, parseYjHMS } from './s3.js';
+import { rangeFetch } from './goes.js';   // 1.1.1: range reads past the browser's HTTP cache, a failed read tried again (goes.js)
 
 const MIN = 6e4, fr = Math.fround, FILE_S = 20e3;
 const SLOTS = [['G16', Date.UTC(2018, 1, 13), Date.UTC(2025, 3, 4)], ['G19', Date.UTC(2025, 3, 4), Infinity]];
@@ -69,7 +70,7 @@ export async function discoverGlm(ctx, times, binMin = 5, listCache = new Map())
 async function readEvents(ctx, file, mode, page) {
   let src;
   if (mode === 'whole') src = bytesSource(await s3Get(ctx, 'glm', file.bucket, file.key), { label: file.key });
-  else { src = httpSource(objectUrl(file.bucket, file.key), { fetchFn: (u, o) => ctx.fetch('glm', u, o), onBytes: (b) => ctx.count('glm', b), page, prefetch: Math.min(file.size, 32768), prefetchTail: 65536, size: file.size }); ctx.stat('glm').files++; }
+  else { src = httpSource(objectUrl(file.bucket, file.key), { fetchFn: rangeFetch(ctx, 'glm'), onBytes: (b) => ctx.count('glm', b), page, prefetch: Math.min(file.size, 32768), prefetchTail: 65536, size: file.size }); ctx.stat('glm').files++; }
   const f = await H5File.open(src), links = await f.rootLinks();
   if (!links.has('event_lat')) return null;
   const dLat = await f.dataset('event_lat'); if (!dLat.shape[0]) return null;

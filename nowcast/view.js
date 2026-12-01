@@ -24,7 +24,7 @@ import { countyPlan, createCountyMaps, savedLine, countyCache } from './offline.
 import { COUNTIES, countyAt, loadBoundaries } from './counties.js';   // v014: the app's counties (Wallowa first)
 import { countyLayers, landsFor } from './county_layers.js';   // v014: the active county's own layers
 import { boxProjection, inConus } from './regrid.js';
-import { summaryAt, pixelOf, outlines, THRESHOLDS } from './run.js';
+import { summaryAt, pixelOf, outlines, THRESHOLDS, emptyRun, emptyWords } from './run.js';
 import { radarLine, radarAge, clockShort } from './summary.js';
 import { recentRun, getRun } from './store.js';
 import { icon, weatherIcon } from './icons.js';
@@ -1219,9 +1219,11 @@ export function createNowcastView(app) {
     if (S.model === 'beam') { renderBeam(p, seeAbove); return; }   // v008: the examples; v009: BEAM live
     card.classList.remove('bm-card');
     if (newest && Date.now() - newest > 15 * 60e3) { sumEl.textContent = `The newest NOAA radar is ${Math.round((Date.now() - newest) / 60e3)} minutes old, so no nowcast runs now. Try again in a few minutes.`; return; }
-    const s = S.run ? summaryAt(S.run, p.lat, p.lon) : null;
+    const s = S.run ? summaryAt(S.run, p.lat, p.lon) : null, err = runErrHere(p);   // 1.1.1: a run that stopped here says so until the next
     if (s) {
-      sumEl.textContent = s.text;
+      // 1.1.1: a whole run with nothing on its map says that in words (a blank map under "Rain is unlikely here" read as a run that failed)
+      sumEl.textContent = (S.run.ready == null || S.run.ready >= S.run.spec.frames) && emptyRun(S.run) ? emptyWords(S.run) : s.text;
+      if (err) action.append(mk('p', 'nc-flag error', err));
       const age = Math.round((Date.now() - S.run.t0) / 60e3);
       noteEl.textContent = [`Nowcast from radar ${clock(S.run.t0)}${age > 10 ? ` (${age} min ago)` : ''} · ${S.run.members} run${S.run.members > 1 ? 's' : ''}${S.run.precision === 'int8' ? ' · low-memory model' : ''}`, s.snowNote || ''].filter(Boolean).join(' · ');
       sumEl.textContent += seeAbove;
@@ -1249,7 +1251,7 @@ export function createNowcastView(app) {
           }
         }
       } else if (S.run.ss && S.run.ready < S.run.spec.frames) noteEl.textContent = `StormScope · ${S.run.ready} of ${S.run.spec.frames} frames so far`;
-      const again = btn('nc-btn ghost', 'Nowcast again'); again.onclick = () => nowcast(); if (age > 6) action.append(again);
+      const again = btn('nc-btn ghost', 'Nowcast again'); again.onclick = () => nowcast(); if (age > 6 || err) action.append(again);
       return;
     }
     if (S.model === 'stormscope' && app.ssListed && app.ssListed() && !app.ssReady()) {   // v008: the card follows the model picked (it offered DGMR's download)
@@ -1263,8 +1265,13 @@ export function createNowcastView(app) {
       sumEl.textContent = 'The nowcast runs on this phone: a one-time model download first.'; return;
     }
     const b = btn('nc-btn', 'Nowcast here'); b.onclick = () => nowcast(); action.append(b, rainExBtn());   // v012: + the example storms
-    sumEl.textContent = seeAbove ? seeAbove.trim() : 'The next 90 minutes of rain here, worked out on this phone.';
+    sumEl.textContent = err ? err + seeAbove : seeAbove ? seeAbove.trim() : 'The next 90 minutes of rain here, worked out on this phone.';
     if (S.model === 'stormscope' && S.ssStat) noteEl.textContent = layersLine(S.ssStat);
+  }
+  /** 1.1.1: why the last nowcast here stopped (runFailed), for the model on the map and this place, or '' */
+  function runErrHere(p) {
+    const e = S.runErr; if (!e || e.model !== S.model || !p || e.lat == null) return '';
+    return Math.abs(e.lat - p.lat) < 0.05 && Math.abs(e.lon - p.lon) < 0.05 ? e.text : '';
   }
   radarEl.onclick = () => loadRadar(true);
   warn.onclick = () => openAlert((S.banner || [])[0]);   // 1.0.3: the alert the banner names (a watch too, under a preset)
@@ -1280,12 +1287,12 @@ export function createNowcastView(app) {
     if (!ss && !app.ready()) return offerDownload();
     const fresh = S.run && (S.run.spec.model === 'stormscope') === !!ss && S.av && S.av.newest && pixelOf(S.run, p.lat, p.lon) && Math.abs(S.run.lat - p.lat) < 0.05 && Math.abs(S.run.lon - p.lon) < 0.05 && S.av.newest - S.run.t0 < 3 * 60e3;
     if (fresh) { closeSheet(); const fi = S.items.findIndex((x) => x.kind === 'nowcast'); if (fi >= 0) show(fi); app.toast('This nowcast is from the newest radar.'); return; }
-    S.running = { frac: 0, text: 'Getting the newest radar…' }; render(); closeSheet();
+    S.running = { frac: 0, text: 'Getting the newest radar…' }; S.runErr = null; render(); closeSheet();
     try {
       const id = await app.run(Object.assign({ lat: p.lat, lon: p.lon, label: p.label, wide: S.wide, members: S.members }, ss ? { model: 'stormscope', wide: false, members: 1 } : {}), onRunProgress);
       S.running = null; const r = await getRun(id); setRun(r);
       const fi = S.items.findIndex((x) => x.kind === 'nowcast'); if (fi >= 0) show(fi);
-    } catch (e) { runFailed(e); }
+    } catch (e) { runFailed(e, p, ss ? 'stormscope' : S.model); }
   }
   function onRunProgress(pr) {
         S.running = { frac: pr.frac || 0, text: pr.text ? pr.text : pr.phase === 'radar' ? 'Getting the newest radar…' : pr.phase === 'model' ? `Nowcasting on this phone · run ${pr.member || 1} of ${pr.members || S.members}${pr.tiles > 1 ? ` · area ${pr.tile} of ${pr.tiles}` : ''}` : pr.phase === 'queue' ? 'Waiting its turn…' : 'Nowcasting…' };
@@ -1295,17 +1302,24 @@ export function createNowcastView(app) {
   async function follow() {
     if (S.running || !app.inflight) return;
     const w = app.inflight(onRunProgress); if (!w) return;
-    S.running = { frac: 0, text: 'Nowcasting…' }; render();
+    S.running = { frac: 0, text: 'Nowcasting…' }; S.runErr = null; render();
     try { const id = await w; S.running = null; const r = await getRun(id); if (r) { setRun(r); const fi = S.items.findIndex((x) => x.kind === 'nowcast'); if (fi >= 0) show(fi); } else render(); }
     catch (e) { runFailed(e); }
   }
-  function runFailed(e) {
-      S.running = null; render();
-      const code = e && e.code;
-      sumEl.textContent = code === 'STALE' ? `The newest NOAA radar is ${Math.round(e.ageMin || 16)} minutes old, so no nowcast runs now. Try again in a few minutes.`
-        : code === 'RADAR_MISSING' ? 'NOAA has no recent radar right now, so no nowcast runs.' : code === 'OUT_OF_MEMORY' ? (e.lowMem ? 'This phone ran out of graphics memory for the full nowcast model, so it uses the smaller 8-bit model from now on: get it on this card (or Settings › DGMR).' : 'This phone ran out of graphics memory for the nowcast. Close other apps and try again.')
-        : code === 'ABORTED' || (e && e.name === 'AbortError') ? 'Stopped.' : `The nowcast stopped: ${String((e && e.message) || e).slice(0, 120)}`;
-      fold.setKey(sumEl.textContent);
+  /** a nowcast that did not finish: why, on the card. 1.1.1: kept (S.runErr) for that place and model until the next run starts. It was
+   *  written into the card only, and the next render (the radar's refresh, StormScope's layers news) put "The next 90 minutes of rain
+   *  here ..." back within seconds: a StormScope run that failed on its NOAA reads looked as if none had run (Nov-30-2026) */
+  function runFailed(e, p = S.place, model = S.model) {
+    S.running = null;
+    const code = e && e.code, msg = String((e && e.message) || e).slice(0, 120);
+    const net = /failed to fetch|load failed|networkerror|network error/i.test(msg);   // fetch's own words: Chrome / Edge, Safari, Firefox
+    const text = code === 'STALE' ? `The newest NOAA radar is ${Math.round(e.ageMin || 16)} minutes old, so no nowcast runs now. Try again in a few minutes.`
+      : code === 'RADAR_MISSING' ? 'NOAA has no recent radar right now, so no nowcast runs.' : code === 'OUT_OF_MEMORY' ? (e.lowMem ? 'This phone ran out of graphics memory for the full nowcast model, so it uses the smaller 8-bit model from now on: get it on this card (or Settings › DGMR).' : 'This phone ran out of graphics memory for the nowcast. Close other apps and try again.')
+        : code === 'ABORTED' || (e && e.name === 'AbortError') ? 'Stopped.'
+          : net ? `The nowcast stopped: ${model === 'stormscope' ? 'NOAA’s radar, satellite or lightning data' : 'NOAA’s radar'} could not be read (${msg}). Check the connection and try again.`
+            : `The nowcast stopped: ${msg}`;
+    S.runErr = { text, model, lat: p ? p.lat : null, lon: p ? p.lon : null };
+    render();
   }
 
   // ---------------------------------------------------------------------------------------------- sheets

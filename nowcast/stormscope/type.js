@@ -16,7 +16,9 @@ const fileOf = (c, f) => `hrrr.${day(c)}/conus/hrrr.t${pad(new Date(c).getUTCHou
  *  { codes: Uint8Array [frames][H][W], cycle, bytes, ms } (null when HRRR can't be reached: the frames stay rain/snow-free) */
 export async function hrrrTypes({ t0, tile, H = 204, W = 204, frames = [10, 20, 30, 40, 50, 60, 70, 80, 90], signal, fetchFn = fetch } = {}) {
   const tStart = performance.now(); let bytes = 0;
-  const get = async (url, range) => { const r = await fetchFn(url, { signal, headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {} }); if (!r.ok) throw Object.assign(new Error(`HRRR ${r.status}`), { status: r.status }); const ab = await r.arrayBuffer(); bytes += ab.byteLength; return ab; };
+  // 1.1.1: past the browser's HTTP cache, like the GOES reads (prep/goes.js rangeFetch): Windows Edge and Chrome fail overlapping range
+  // reads of one cached file ("Failed to fetch"), and the layers' read and a run's can overlap here
+  const get = async (url, range) => { const r = await fetchFn(url, { signal, cache: 'no-store', headers: range ? { Range: `bytes=${range[0]}-${range[1]}` } : {} }); if (!r.ok) throw Object.assign(new Error(`HRRR ${r.status}`), { status: r.status }); const ab = await r.arrayBuffer(); bytes += ab.byteLength; return ab; };
   const last = t0 + frames[frames.length - 1] * 60e3;
   // the newest cycle whose sub-hourly file for the last frame is already posted (each ~50-80 min after its hour)
   let cycle = null; const idx = new Map();
