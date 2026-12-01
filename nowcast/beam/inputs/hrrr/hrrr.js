@@ -19,15 +19,19 @@
 // `degraded`. A field with no usable cycle is 0 (as the backtest's gaps were) and makes ok false.
 //
 // buildHRRR(t0, opts) -> { ch: {14..24, 29, 30: Float32Array(304 * 304)}, ok, degraded, missing, urls, bytes, ms, cycles, fields }
-//   opts: { fetch, cache: { get(key), set(key, ArrayBuffer) }, signal, envHour, envAnchor, envStep = 3, fallback = 1, concurrency = 6 }
-//   cache keys are the object URL, plus '#bytes=a-b' for a range read.
+//   opts: { fetch, cache: { get(key), set(key, ArrayBuffer) }, signal, envHour, envAnchor, envStep = 3, fallback = 1, concurrency = 6,
+//           region (runner/regions.js: the frame's rows and columns; default the Inland Northwest's) }
+//   cache keys are the object URL, plus '#bytes=a-b' for a range read (raw bytes: a region's own rows are its own byte range).
 'use strict';
 import { readHeader, frameRange, decodeFrame } from './grib2_frame.js';
 import { f16 } from './f16.js';
+import { regionOf } from '../../runner/regions.js';
 
 export const HRRR_BASE = 'https://noaa-hrrr-bdp-pds.s3.amazonaws.com/';
-export const FRAME = { r0: 689, c0: 260, rows: 304, cols: 304 };
-export const STORM = [   // f03 of cycle H-2; `scale` divides the field (ww_feed2.sample)
+export const FRAME = { r0: 689, c0: 260, rows: 304, cols: 304 };   // the Inland Northwest's (the default region)
+/** a region's frame in grib2_frame.js's terms */
+export function hrrrFrame(region = null) { if (region == null) return FRAME; const F = regionOf(region).frame; return { r0: F.row0, c0: F.col0, rows: F.size, cols: F.size }; }
+export const STORM = [   // f03 of cycle H-2; `scale` divides the field (as the training feed does)
   { ch: 14, v: 'REFC', lev: 'entire atmosphere', scale: 70 },
   { ch: 15, v: 'GUST', lev: 'surface', scale: 30 },
   { ch: 16, v: 'MXUPHL', lev: '5000-2000 m above ground', scale: 100 },
@@ -72,7 +76,7 @@ export function hrrrTimes(t0, opts = {}) {
 class Ctx {
   constructor(opts) {
     this.fetch = opts.fetch || globalThis.fetch.bind(globalThis);
-    this.cache = opts.cache; this.signal = opts.signal; this.raw = !!opts.raw;
+    this.cache = opts.cache; this.signal = opts.signal; this.raw = !!opts.raw; this.frame = hrrrFrame(opts.region);
     this.urls = []; this.bytes = 0; this.cached = 0; this.requests = 0;
     this.slots = opts.concurrency || 6; this.queue = [];
   }
@@ -126,12 +130,12 @@ async function readField(ctx, url, lines, f) {
     const head = await ctx.get(url, a, a + HEAD - 1);
     if (!head) throw new Error('message not readable');
     h = readHeader(head); info.fetched += head.length;
-    const rng = frameRange(h, FRAME);
+    const rng = frameRange(h, ctx.frame);
     if (rng && h.total === b - a + 1 && h.s7 + h.s7len + 4 === h.total) {   // 5.0, no bitmap: only the frame's rows
       const body = await ctx.get(url, a + rng[0], a + rng[1]);
       if (!body) throw new Error('message not readable');
       info.fetched += body.length;
-      checkGrid(h); decodeFrame(h, body, rng[0], FRAME, out);
+      checkGrid(h); decodeFrame(h, body, rng[0], ctx.frame, out);
       Object.assign(info, { tpl: h.tpl, nbits: h.nbits, partial: true });
       return { values: out, info };
     }
@@ -147,7 +151,7 @@ async function readField(ctx, url, lines, f) {
   const L = msg.length;
   if (L < 16 || msg[0] !== 0x47 || msg[1] !== 0x52 || msg[2] !== 0x49 || msg[3] !== 0x42 || msg[L - 4] !== 0x37 || msg[L - 3] !== 0x37 || msg[L - 2] !== 0x37 || msg[L - 1] !== 0x37) throw new Error('incomplete GRIB message');
   h = readHeader(msg); checkGrid(h);
-  decodeFrame(h, msg, 0, FRAME, out);
+  decodeFrame(h, msg, 0, ctx.frame, out);
   Object.assign(info, { tpl: h.tpl, nbits: h.nbits, partial: false });
   if (h.tpl === 0 && !h.nbits) info.constant = h.R;
   return { values: out, info };

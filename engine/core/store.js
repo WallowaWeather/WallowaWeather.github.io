@@ -56,7 +56,7 @@ export class WeightStore {
     // A phone that already has the pack asks the server for at most 6 s, then uses its own copy (a bad or captive network, or a server
     // out of reach, never stalls a model that is on the phone)
     const path = `${this.dir}/manifest.json`, have = (await this.st.call('size', { name: path })).size > 0;
-    // Josh, v018: the list kept here matches this version's pin -> used without asking the server (models change only with the app)
+    // v018: the list kept here matches this version's pin -> used without asking the server (models change only with the app)
     if (have) {
       const sz = (await this.st.call('size', { name: path })).size, r = await this.st.call('read', { name: path, at: 0, len: sz });
       const kept = await pinnedCopy(this.base, new Uint8Array(r.buf, 0, sz));

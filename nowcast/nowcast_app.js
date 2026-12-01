@@ -39,11 +39,13 @@ export function initNowcast(api) {
   const samePlace = (a, b) => Math.abs(a.lat - b.lat) < 0.02 && Math.abs(a.lon - b.lon) < 0.02 && !!a.wide === !!b.wide && (a.model || 'dgmr') === (b.model || 'dgmr');
   /** a nowcast job not finished yet for this place (or any, without one) */
   const pendingFor = (p) => { const Q = api.Q(); return Q ? Q.list().find((j) => live(j) && j.params.model !== 'beam' && (!p || samePlace(j.params, p))) || null : null; };
-  /** v009: one BEAM run through the queue (never beside another model's) -> Promise<{ id, t0, ok, pending }>; the maps come through the
-   *  BEAM model's 'result' event (beam_live.js), so the queue never holds them. A BEAM job already queued or running is waited for. */
-  async function runBeamJob(onProgress = () => {}) {
+  /** v009: one BEAM run through the queue (never beside another model's) -> Promise<{ id, t0, ok, pending, region }>; the maps come through
+   *  the BEAM model's 'result' event (beam_live.js), so the queue never holds them. A BEAM job already queued or running for the same
+   *  region is waited for. 1.1: o.region = the region the run is for ('inw' by default: the active county's, view.js) */
+  async function runBeamJob(onProgress = () => {}, o = {}) {
     const Q = api.Q(); if (!Q) throw new Error('the queue is not ready');
-    const j = Q.list().find((x) => live(x) && x.params.model === 'beam') || await Q.add('nowcast', { purpose: 'view', model: 'beam' }, { title: 'BEAM' });
+    const region = o.region || 'inw';
+    const j = Q.list().find((x) => live(x) && x.params.model === 'beam' && (x.params.region || 'inw') === region) || await Q.add('nowcast', { purpose: 'view', model: 'beam', region }, { title: 'BEAM' });
     onProgress(j.progress || { phase: 'queue', frac: 0, text: 'Waiting its turn…' });
     return new Promise((res, rej) => {
       const offs = [], end = (f) => { for (const o of offs) o(); f(); };
@@ -104,10 +106,10 @@ export function initNowcast(api) {
       if (P.purpose === 'bench' && typeof P.step === 'function') return P.step(ctx);   // BENCH TEST: the step never throws (it says what failed)
       if (P.model === 'beam') {   // v009: BEAM live (beam_live.js); its maps go out through the model's 'result' event
         try {
-          const { info } = await ctx.engine.run({ signal: ctx.signal, onProgress: (p) => ctx.progress(p) });
-          api.diag('beam done', { t0: new Date(info.t0).toISOString(), ok: info.ok, degraded: info.degraded, pending: info.pending, condition: info.condition,
+          const { info } = await ctx.engine.run({ signal: ctx.signal, region: P.region || 'inw', onProgress: (p) => ctx.progress(p) });
+          api.diag('beam done', { region: info.region, t0: new Date(info.t0).toISOString(), ok: info.ok, degraded: info.degraded, pending: info.pending, condition: info.condition,
             flags: info.flags.map((f) => f.kind), mb: +(info.bytes / 1e6).toFixed(2), requests: info.requests, ms: info.ms, cache: info.cache });
-          return { beam: { id: info.id, t0: info.t0, ok: info.ok, pending: info.pending, retryAt: info.retryAt } };
+          return { beam: { id: info.id, t0: info.t0, ok: info.ok, pending: info.pending, retryAt: info.retryAt, region: info.region } };
         } catch (e) {
           if (e && (e.name === 'AbortError' || e.code === 'ABORTED')) throw e;
           api.diag('beam stopped', { code: (e && e.code) || null, message: String((e && e.message) || e).slice(0, 200) });

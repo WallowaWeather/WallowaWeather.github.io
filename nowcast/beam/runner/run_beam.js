@@ -18,6 +18,10 @@
 //   const e = await createBeamEngine(); await e.load('pack/');                 // js/engine/engine.js
 //   const res = await runBeam({ pool, engine: e });                             // static channels from e.staticChannels()
 //   res.mean (Float32Array 12 x 304 x 304: map = 4 x bin + head), res.maps.hail[bin], res.ok, res.degraded, res.condition, res.missing
+//
+// Regions (regions.js): runBeam({ region: 'socal', ... }) runs the same model on another frame - its own lookups, cache keys and static
+// channels (a region file, read once and checked against its sha256; the engine takes the stack's own 31-39) - and says so in the
+// result (region, trained). No region = the Inland Northwest, exactly as before. A region not trained on is EXPERIMENTAL.
 'use strict';
 import { NAMES, runBuilder } from './builders.js';
 import { meteredFetch } from './net.js';
@@ -25,11 +29,15 @@ import { openInputCache } from './cache.js';
 import { assembleStack, staticBits, stackHash, toHWC, N, S } from './stack.js';
 import { glmEarliestRun, glmLatestT0 } from '../inputs/glm/glm.js';
 import { hrrrLatLon } from '../../stormscope/lcc.js';
+import { REGIONS, regionOf, regionRef, loadRegionStatic } from './regions.js';
+import { sha256hex } from '../engine/sha256.js';
+export { REGIONS, regionOf, loadRegionStatic, glmBoxOf } from './regions.js';
 
 const MIN = 60e3;
 export const BEAM = {
   id: 'beam', name: 'BEAM', long: 'Blended Early-warning Alert Model',
-  frame: { row0: 689, col0: 260, size: S, km: 3, grid: 'HRRR 3 km Lambert', rowsFrom: 'south' },
+  frame: { row0: 689, col0: 260, size: S, km: 3, grid: 'HRRR 3 km Lambert', rowsFrom: 'south' },   // the Inland Northwest's (the default region)
+  regions: Object.keys(REGIONS),
   outputs: { maps: 12, heads: ['hail', 'core', 'lightning', 'rain'], binsMin: [[0, 30], [30, 60], [60, 90]], index: 'map = 4 * bin + head' },
   runAfterMin: 9,
 };
@@ -41,8 +49,8 @@ const memNow = () => (globalThis.performance && performance.memory ? +(performan
 export function newestRunnableT0(now = Date.now()) { return glmLatestT0(now); }
 /** when a run for t0 can start */
 export function runnableAt(t0) { return glmEarliestRun(t0); }
-/** frame pixel (row from the south, column) -> { lat, lon } */
-export function frameLatLon(row, col) { return hrrrLatLon(BEAM.frame.col0 + col, BEAM.frame.row0 + row); }
+/** frame pixel (row from the south, column) of a region (default the Inland Northwest) -> { lat, lon } */
+export function frameLatLon(row, col, region = null) { const f = regionOf(region).frame; return hrrrLatLon(f.col0 + col, f.row0 + row); }
 
 // ------------------------------------------------------------------------------------------------ the input pool
 /**
@@ -154,9 +162,15 @@ const sleep = (ms, signal) => new Promise((res, rej) => {
  *   now (picks t0; default the clock), t0 (a Date / ms: run this frame instead), signal, onProgress({ phase, src, frac, text }),
  *   radar: { concurrency }, hrrr: { envHour, envAnchor, envStep, fallback, concurrency },
  *   retry: { glm: 4, glmMaxWaitMs: 150000, radar: 1, abi: 1, hrrr: 1 }, runPending (run the model while inputs are pending; default false),
- *   keepStack (default true), evict (default true) }
+ *   keepStack (default true), evict (default true),
+ *   region ('inw' (default) | 'socal' | a region object: regions.js), allowPlaceholder (tests: a region whose static file is still the
+ *   placeholder may run; never for a forecast), staticFetch (fetch for the region's static file; default the global fetch, Node reads
+ *   the file itself), staticTimeoutMs (the static file's time limit, default 30 s) }
+ *   static: for a region with its own static file, leave it out (the file is read and checked); given, it must be that file (else
+ *   STATIC_MISMATCH), unless staticOverride: true (a test's own statics).
  * -> {
- *   id, model: 'beam', t0 (ms), made, ageMin, size: 304, km: 3, frame, spec, members, precision,
+ *   id, model: 'beam', region (its id), trained (BEAM was trained there), statics: { source: 'pack' | 'region file' | 'given', placeholder },
+ *   t0 (ms), made, ageMin, size: 304, km: 3, frame (the region's), spec, members, precision,
  *   mean: Float32Array(12 * N) | null, folds: { odd, even } | null, maps: { hail: [bin0, bin1, bin2], core, lightning, rain } | null,
  *   ok, degraded, pending, retryAt, condition, conditionWhy, missing: [...], flags: [{ kind, text }],
  *   inputs: { radar | glm | abi | hrrr: { ok, ms, bytes, requests, missing, tries, ...extra } },
@@ -167,9 +181,25 @@ export async function runBeam(opts = {}) {
   const tStart = clock(), made = Date.now();
   const { signal, onProgress = () => {}, engine = null, pack = null, runPending = false, keepStack = true } = opts;
   const retry = { glm: 4, glmMaxWaitMs: 150e3, radar: 1, abi: 1, hrrr: 1, ...(opts.retry || {}) };
+  const region = regionOf(opts.region), ref = regionRef(region);
+  // a region with a static file of its own: read (once a session) and checked before any input is fetched; a missing, wrong or
+  // placeholder file stops the run here. Statics handed in for such a region must be that file (a caller that always passes the
+  // Inland Northwest's pack statics would otherwise put them under another region's frame), unless opts.staticOverride says so.
+  let regionStatic = null;
+  if (region.static !== 'pack') {
+    if (opts.static && !opts.staticOverride) {
+      const s = opts.static, u8 = s instanceof Uint8Array ? s : ArrayBuffer.isView(s) ? new Uint8Array(s.buffer, s.byteOffset, s.byteLength) : new Uint8Array(s);
+      if ((await sha256hex(u8)) !== region.static.sha256) throw Object.assign(new Error(`runBeam: the static channels given are not region ${region.id}'s (leave opts.static out: the region's file is read)`), { code: 'STATIC_MISMATCH' });
+      if (region.static.placeholder && !opts.allowPlaceholder) throw Object.assign(new Error(`BEAM region ${region.id}: its static channels are a placeholder: no forecast is made from them`), { code: 'PLACEHOLDER_STATIC' });
+    } else if (!opts.static) {   // its time limit and the run's Cancel (opts.signal) end a stalled read: the one-job queue never waits on it
+      regionStatic = await loadRegionStatic(region, { allowPlaceholder: !!opts.allowPlaceholder, fetch: opts.staticFetch || null, signal: signal || null,
+        ...(opts.staticTimeoutMs ? { timeoutMs: opts.staticTimeoutMs } : {}) });
+    }
+  }
+  const staticsUsed = { source: opts.static ? 'given' : region.static === 'pack' ? 'pack' : 'region file', placeholder: !!(region.static !== 'pack' && region.static.placeholder && !opts.staticOverride) };
   const ownPool = !opts.pool, pool = opts.pool || await makeInputPool({ workers: 0 });
   const T0 = opts.t0 != null ? new Date(+new Date(opts.t0)) : newestRunnableT0(opts.now ?? Date.now());
-  const bopts = { radar: { ...(opts.radar || {}) }, glm: {}, abi: {}, hrrr: { ...(opts.hrrr || {}) } };
+  const bopts = { radar: { ...(opts.radar || {}), region: ref }, glm: { region: ref }, abi: { region: ref }, hrrr: { ...(opts.hrrr || {}), region: ref } };
   if (opts.replayNow != null) for (const k of NAMES) bopts[k].now = +opts.replayNow;
   const res = {}, err = {}, tries = { radar: 0, glm: 0, abi: 0, hrrr: 0 }, net = { bytes: 0, requests: 0 }, perBuilder = {}, workerMB = [];
   const prog = (p) => { try { onProgress(p); } catch (e) { /* the caller's */ } };
@@ -211,9 +241,9 @@ export async function runBeam(opts = {}) {
     await build('glm');
   }
 
-  // 3. condition, stack (channels 31-38: opts.static, the pack's, or the loaded engine's)
-  if (!opts.static && !(pack && pack.static instanceof ArrayBuffer) && engine && engine.load && pack && !engine.loaded) await engine.load(pack);
-  const stSrc = opts.static || (pack && pack.static) || (engine && engine.loaded && engine.staticChannels ? engine.staticChannels() : null);
+  // 3. condition, stack (channels 31-38: opts.static, the region's own file, the pack's, or the loaded engine's)
+  if (!opts.static && !regionStatic && !(pack && pack.static instanceof ArrayBuffer) && engine && engine.load && pack && !engine.loaded) await engine.load(pack);
+  const stSrc = opts.static || regionStatic || (pack && pack.static) || (engine && engine.loaded && engine.staticChannels ? engine.staticChannels() : null);
   if (!stSrc) throw new Error('runBeam: the static channels are needed (opts.static, pack.static or a loaded engine)');
   const stat = staticBits(stSrc);
   const rc = radarCondition(res.radar, err.radar);
@@ -272,8 +302,9 @@ export async function runBeam(opts = {}) {
   }
   prog({ phase: 'done', text: ok ? 'BEAM: done' : 'BEAM: done (flagged)' });
   return {
-    id: 'beam-' + +T0, model: 'beam', t0: +T0, made, runAt: new Date(made).toISOString(), ageMin: +((made - +T0) / MIN).toFixed(1),
-    size: S, km: 3, frame: BEAM.frame, spec: { ...BEAM.outputs, model: 'beam' }, members, precision: 'fp16',
+    id: region.id === 'inw' ? 'beam-' + +T0 : `beam-${region.id}-${+T0}`, model: 'beam', region: region.id, trained: !!region.trained, statics: staticsUsed,
+    t0: +T0, made, runAt: new Date(made).toISOString(), ageMin: +((made - +T0) / MIN).toFixed(1),
+    size: S, km: 3, frame: region.id === 'inw' ? BEAM.frame : region.frame, spec: { ...BEAM.outputs, model: 'beam' }, members, precision: 'fp16',
     mean, folds, maps, ok, degraded, pending, retryAt, condition: rc.condition, conditionWhy: rc.why, missing, flags,
     inputs, stack: keepStack ? st.bits : null, stackHash: stackHash(st.bits), absent: st.absent,
     bytes: net.bytes, requests: net.requests,

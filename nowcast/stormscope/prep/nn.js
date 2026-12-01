@@ -2,7 +2,7 @@
 // Derived from NVIDIA Earth2Studio, earth2studio/utils/interp.py. Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES, Apache License 2.0 (licenses/Apache-2.0.txt); re-implemented in JavaScript and changed for this app.
 // KD-tree: the nearest source pixel is searched in a 5 x 5 window around the analytic inverse projection, with the same float
 // precisions the PyTorch code uses (targets and MRMS sources are float32 unit vectors; GOES sources are float64), and the squared
-// chord distance compared in float64 as scipy's KDTree does. A tiny per-pixel fix table from the grid pack (build_fixes.mjs) then
+// chord distance compared in float64 as scipy's KDTree does. A tiny per-pixel fix table from the grid pack then
 // replaces the few pixels where PyTorch's float32 SLEEF sin/cos (1-ulp) tips a near-tie the other way. Pure ES module.
 //   mrmsNN(tile, tl, mrmsGrid, grid) / goesNN(tile, tl, grid) -> { idx: Int32Array (source flat index), valid: Uint8Array, rows, cols }
 const fr = Math.fround;

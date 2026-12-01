@@ -3,9 +3,10 @@
 // 'beam-inputs'), memory where IndexedDB is missing or refused (Node, some private modes). Writes are kept in memory
 // and written in one transaction by flush() (the runner flushes after each build); reads see them at once.
 //
-// Keys are the builders' own: an object's URL (MRMS raw files, HRRR .idx), URL + '#bytes=a-b' (HRRR range reads), URL + '#tag'
-// (derived per-file products: GLM flashes, ABI band-13 frame), 'beam-radar/v1/<kind>/<mode>/<url>' (the radar frame's integers),
-// list URL + '#tag' (GOES listings). Each record says what it is, so other models can find data here:
+// Keys are the builders' own: an object's URL (MRMS raw files, HRRR .idx), URL + '#bytes=a-b' (HRRR range reads), URL + '#tag/<region>'
+// (derived per-file products on a region's frame: GLM flashes, ABI band-13 frame), 'beam-radar/v1/<region>/<kind>/<mode>/<url>' (the
+// radar frame's integers), list URL + '#tag' (GOES listings). Raw objects are shared by every region (regions.js); a derived product
+// carries its region's id. Each record says what it is, so other models can find data here:
 //   { key, kind: 'mrms' | 'radar' | 'glm' | 'abi' | 'hrrr' | 'other', product, t (the data's time, ms UTC), size, at (stored, ms), ab }
 // IndexedDB holds two stores: 'meta' (the record without its bytes, keyPath 'key', indexes 'kind' and 't') and 'data' (key -> the
 // ArrayBuffer), so listing and eviction never read the bytes.

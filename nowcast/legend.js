@@ -57,15 +57,17 @@ export function chanceSpec(thr = 4, name = 'Nowcast') {
   return { id: 'model', sig: `chance-${thr}`, unit: `Chance >${thr} mm/h`, aria: `${name}: chance of rain over ${thr} mm/h, 10% to 100%`,
     colorAt: (f) => rgbaOf(COL.cssOf(COL.CHANCE, 0.1 + 0.9 * f)), ticks: ends([{ f: 0, label: '10%' }, { f: 0.4 / 0.9, label: '50%' }, { f: 1, label: '100%' }]), marks: [] };
 }
-/** BEAM's chance of a hazard (as the map draws it) from its first colour to 100 %, its warning level marked (the map's outline) */
-export function beamSpec(head, { recal = false } = {}) {
+/** BEAM's chance of a hazard (as the map draws it) from its first colour to 100 %, its warning level marked (the map's outline).
+ *  1.1: untested = the line of a region BEAM was never tested on (models_info.js untestedLine): the key says EXPERIMENTAL too */
+export function beamSpec(head, { recal = false, untested = '' } = {}) {
   const H = Object.prototype.hasOwnProperty.call(HEADS, head) ? HEADS[head] : null; if (!H) return null;   // own keys: 'toString' is no hazard
   const r0 = H.ramp[0][0], lut = beamLut(H.ramp), at = (v) => (v - r0) / (1 - r0);
   const first = (() => { for (let k = Math.round(255 * r0); k < 256; k++) if (lut[4 * k + 3]) return k; return 255; })();   // the table starts at the ramp's first colour
   const colorAt = (f) => { const o = 4 * Math.max(first, Math.round(255 * Math.min(1, r0 + (1 - r0) * f))); return [lut[o], lut[o + 1], lut[o + 2], Math.max(0.35, lut[o + 3] / 255)]; };
   const ticks = [{ f: 0, label: pct(r0) }]; if (r0 < 0.4) ticks.push({ f: at(0.5), label: '50%' }); ticks.push({ f: 1, label: '100%' });
   const warnWords = recal && head === 'hail' ? 'the line is BEAM’s warning level (hail shown recalibrated)' : `the line is BEAM’s warning level, ${pct(H.warn)}`;
-  return { id: 'model', sig: `beam-${head}-${recal ? 'r' : ''}`, unit: `BEAM · ${H.label}`, aria: `BEAM, chance of ${H.label.toLowerCase()}: ${pct(r0)} to 100%; ${warnWords}`,
+  return { id: 'model', sig: `beam-${head}-${recal ? 'r' : ''}${untested ? '-u' : ''}`, unit: `BEAM · ${H.label}${untested ? ' · EXPERIMENTAL' : ''}`,
+    aria: `BEAM, chance of ${H.label.toLowerCase()}: ${pct(r0)} to 100%; ${warnWords}${untested ? `. ${untested}` : ''}`,
     colorAt, ticks: ends(ticks), marks: [{ v: H.warn, f: at(H.warn), label: 'warning' }] };
 }
 /** a forecast map's bar from fields.legend(): { name, unit, legendUnit?, ramp: [[value, [r, g, b, a]]], ticks: [{ v, label }] } (linear) */

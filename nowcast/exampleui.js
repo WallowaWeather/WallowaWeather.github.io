@@ -1,4 +1,4 @@
-// nowcast/exampleui.js - v018 examples (Josh: the app must not switch look when people look at the example storms): an example storm on
+// nowcast/exampleui.js - v018 examples (the app keeps its look when people look at the example storms): an example storm on
 // the live map's own controls. The players (beam.js createBeamPlayer, examples.js createRainPlayer) describe the frame shown - ui():
 // { kind, model, pill, title, frames [{ t, kind }], i, moment, date, time, tag, valuetext, momentWords, sentence, chipsLabel,
 // chips [{ id, label, on, disabled }], switches [{ id, label, on }], dots ({ colours, words } | null), chance, credit, about [], delay } -

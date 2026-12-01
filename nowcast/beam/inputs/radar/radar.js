@@ -18,12 +18,16 @@
 //
 // Cache: the raw objects are cached by their URL, the same URL the app's StormScope reads the composite with (s3.js objectUrl),
 // as the bytes the bucket sent (gzip; MRMS files cannot be range-read), so both can share one store. The frame's decoded integers
-// are cached as well, under 'beam-radar/v1/<kind>/<url>', so a warm run decodes only the newest files.
+// are cached as well, under 'beam-radar/v1/<region>/<kind>/<mode>/<url>' (derivedKey), so a warm run decodes only the newest files.
+// Regions (runner/regions.js): opts.region picks the frame (default the Inland Northwest's, rows 689-992 and columns 260-563); the
+// lookup is made once per region and the derived integers are kept per region; the raw files are the same for every region.
 import { readGrib2, decodePngRowsSync, gunzip, codeAt, pngHeader } from '../../shared/grib2.js';
 import { makeCtx, s3List, objectUrl, ymd, hms } from '../../../stormscope/prep/s3.js';
 import { hrrrLatLon } from '../../../stormscope/lcc.js';
+import { regionOf, frameKey } from '../../runner/regions.js';
 
-/** BEAM's frame: rows 689-992 and columns 260-563 of the full HRRR grid (rows from the south edge), 304 x 304 */
+/** the Inland Northwest's frame (the default region): rows 689-992 and columns 260-563 of the full HRRR grid (rows from the south
+ *  edge), 304 x 304. Every region's frame: runner/regions.js */
 export const FRAME = { row0: 689, col0: 260, S: 304 };
 const S = FRAME.S, N = S * S, MIN = 6e4, fr = Math.fround;
 export const BUCKET = 'noaa-mrms-pds';
@@ -38,6 +42,8 @@ export const KINDS = {
   rqi: { product: 'RadarQualityIndex_00.00', tol: 6, how: 'nn', latencyMin: 3 },
 };
 const DERIVED_VERSION = 'beam-radar/v1';
+/** the cache key of a file's stored integers on a region's frame */
+export const derivedKey = (region, kind, mode, url) => `${DERIVED_VERSION}/${regionOf(region).id}/${kind}/${mode}/${url}`;
 
 // ------------------------------------------------------------------------------------------------ numerics as numpy does them
 /** np.round / np.rint: round half to even */
@@ -54,7 +60,7 @@ export function valueLut(meta) {
   for (let x = 0; x < lut.length; x++) lut[x] = ((x * b) + R) * d;
   return lut;
 }
-/** the pull's stored integer for one float32 value (ww_pull.py pull()) */
+/** the stored integer the backtest's download keeps for one float32 value */
 const STORE = {
   refc: (v) => (v < -50 ? -128 : clamp(rint(v), -30, 90)),
   mesh: (v) => clamp(rint(v < 0 ? 0 : v), 0, 255),
@@ -65,19 +71,21 @@ const STORED_TYPE = { refc: Int8Array, mesh: Uint8Array, qpe15: Uint16Array, rqi
 const MISSING_FILL = { refc: -128, mesh: 0, qpe15: 0, rqi: 0 };
 
 // ------------------------------------------------------------------------------------------------ the frame's MRMS pixels
-let LOOKUP = null;
+const LOOKUPS = new Map();   // mode | frame -> lookup (one per region and mode, a few at most)
 /** mrms_lut(): for each frame pixel (row-major, row 0 = south) the MRMS row / column round((lat - lat0) / dlat), round((lon - lon0) / dlon).
  *  The pixel lat / lon are the HRRR grid's (lcc.js) as float32 (the pull kept G["lat"], G["lon"] as float32; lon < 0 -> lon + 360 in
  *  float32). lat0 / dlat / lon0 / dlon are the first two grid points of the MRMS file (pygrib latlons), in float64; the division is in
- *  float64 (numpy 2 promotes the float32 array with a float64 scalar). mode 'f32' = numpy 1's float32 arithmetic (kept for the test). */
-export function mrmsLookup(mode = 'f64') {
-  if (LOOKUP && LOOKUP.mode === mode) return LOOKUP;
+ *  float64 (numpy 2 promotes the float32 array with a float64 scalar). mode 'f32' = numpy 1's float32 arithmetic (kept for the test).
+ *  region: the frame's (runner/regions.js; default the Inland Northwest's). */
+export function mrmsLookup(mode = 'f64', region = null) {
+  const R = regionOf(region), F = R.frame, key = `${mode}|${frameKey(R)}`;
+  const had = LOOKUPS.get(key); if (had) return had;
   const { la1, lo1, di, dj } = MRMS_GRID;
   const lat0 = la1, dlat = (la1 - dj) - la1, lon0 = lo1, dlon = (lo1 + di) - lo1;   // scan mode 0: rows run north -> south
   const mr = new Int32Array(N), mc = new Int32Array(N), lat = new Float32Array(N), lon = new Float32Array(N);
   for (let r = 0; r < S; r++) {
     for (let c = 0; c < S; c++) {
-      const k = r * S + c, q = hrrrLatLon(FRAME.col0 + c, FRAME.row0 + r);
+      const k = r * S + c, q = hrrrLatLon(F.col0 + c, F.row0 + r);
       const la = fr(q.lat), lo = fr(q.lon), lop = lo < 0 ? fr(lo + 360) : lo;
       lat[k] = la; lon[k] = lo;
       if (mode === 'f32') {
@@ -98,8 +106,10 @@ export function mrmsLookup(mode = 'f64') {
   for (let i = 1; i < start.length; i++) start[i] += start[i - 1];
   const fill = start.slice(0, -1);
   for (let k = 0; k < N; k++) order[fill[mr[k] - rmin]++] = k;
-  LOOKUP = { mode, mr, mc, lat, lon, rmin, rmax, cmin, cmax, start, order };
-  return LOOKUP;
+  const L = { mode, region: R.id, mr, mc, lat, lon, rmin, rmax, cmin, cmax, start, order };
+  if (LOOKUPS.size >= 4) LOOKUPS.delete(LOOKUPS.keys().next().value);
+  LOOKUPS.set(key, L);
+  return L;
 }
 
 // ------------------------------------------------------------------------------------------------ one file -> the frame
@@ -145,7 +155,7 @@ export async function sampleMrms(gz, kind, { lookup = mrmsLookup() } = {}) {
   return out;
 }
 
-/** the stored integers -> the model's channel values (ww_feed2.sample), float32 */
+/** the stored integers -> the model's channel values (as the training feed scales them), float32 */
 export function scaleStored(kind, st, out = new Float32Array(N)) {
   if (kind === 'refc') for (let k = 0; k < N; k++) { const v = st[k]; out[k] = ((v < -50 ? -10 : v) + 10) / 70; }
   else if (kind === 'mesh') for (let k = 0; k < N; k++) out[k] = st[k] / 50;
@@ -185,7 +195,7 @@ async function listProduct(ctx, product, tmin, tmax) {
   }
   return out;
 }
-/** ww_pull.nearest: the object nearest t within +-tol min; ties go to the one listed first (the earlier) */
+/** as BEAM's Python picks it: the object nearest t within +-tol min; ties go to the one listed first (the earlier) */
 export function nearestObject(list, t, tolMin) {
   let best = null;
   for (const o of list) { const dt = Math.abs(o.t - t); if (dt <= tolMin * MIN && (best == null || dt < best.dt)) best = { ...o, dt }; }
@@ -210,7 +220,8 @@ async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ le
 
 /**
  * t0: Date (UTC), a 10-minute frame time.  opts: { fetch, cache, signal, now = Date.now(), concurrency = 3, cacheRaw = true, cacheDerived = true,
- *   keepStored = false (also return the stored integers per channel, as `stored`) }
+ *   keepStored = false (also return the stored integers per channel, as `stored`), region (runner/regions.js; default the Inland Northwest),
+ *   lookup (default mrmsLookup('f64', region)) }
  * -> { ch: { [index]: Float32Array(304 * 304) }, ok, missing: [{ ch, what, t, why, pending }], urls: [every object read], bytes, ms,
  *      files: [{ ch, kind, t, key, actual, dtSec, bytes, from: 'net' | 'cache' | 'decoded-cache' }],
  *      stats: { listBytes, objectBytes, cachedRawBytes, decodedHits, rawHits, downloads, decodes,
@@ -221,7 +232,9 @@ export async function buildRadar(t0, opts = {}) {
   const ms0 = (globalThis.performance || Date).now();
   const T0 = +t0;
   if (!Number.isFinite(T0) || T0 % (10 * MIN) !== 0) throw new RangeError('t0 must be a 10-minute UTC time');
-  const { cache = null, signal, now = Date.now(), concurrency = 3, cacheRaw = true, cacheDerived = true, keepStored = false, lookup = mrmsLookup() } = opts;
+  const region = regionOf(opts.region);
+  const { cache = null, signal, now = Date.now(), concurrency = 3, cacheRaw = true, cacheDerived = true, keepStored = false } = opts;
+  const lookup = opts.lookup || mrmsLookup('f64', region);
   const fetchFn = opts.fetch || ((u, o) => globalThis.fetch(u, o));
   const ctx = makeCtx({ fetchFn, signal });
   const needs = radarNeeds(T0), ch = {}, missing = [], files = [], urls = [];
@@ -263,7 +276,7 @@ export async function buildRadar(t0, opts = {}) {
   let fatal = null;
   await pool([...jobs.values()], concurrency, async (job) => {
     if (fatal) return;
-    const url = objectUrl(BUCKET, job.key), dkey = `${DERIVED_VERSION}/${job.kind}/${lookup.mode}/${url}`;
+    const url = objectUrl(BUCKET, job.key), dkey = derivedKey(region, job.kind, lookup.mode, url);
     let st = null, from = 'net', bytes = 0;
     urls.push(url);
     if (cacheDerived) {

@@ -13,10 +13,16 @@
 //     drainages: 'data/huc12_<id>.json' (huc12_wallowa.json's format), lands: its public land (public_lands.json's format),
 //     firewx: { zones (the NWS fire weather zones over it), forecastZones, office } or null, gaugeBox / fireBox [w, s, e, n] (the live
 //     layers' areas), gaugeLimit (values per gauge answer), mapMb (its saved map's size, about: = offline.js's plan with the wilderness),
-//     savedByDefault (none since v019: a county's map is saved only when the person chooses it - its switch; Wallowa's also in Download all) }.
+//     savedByDefault (none since v019: a county's map is saved only when the person chooses it - its switch; Wallowa's also in Download all),
+//     beamRegion (1.1: the frame BEAM runs on there - 'inw', the Inland Northwest it was trained on, or 'socal', Southern California,
+//       where it was never trained or tested: EXPERIMENTAL; nowcast/beam/runner/regions.js), basic (1.1: true = only the layers that need
+//       no data of the county's own are offered there; the others are left off the screens rather than shown as "not in the app yet"),
+//     tileKb (1.1: the saved map's mean tile sizes measured there, when they differ from Wallowa's: offline.js KB) }.
 // Paths are relative to this folder (countyUrl). Lane and Douglas: a registry made Nov-08-2026 (TIGER/Line boxes, county seats,
 // outlines, HUC-12s, public land, fire and forecast zones, Douglas County's ORMAP lot layer; Lane County's lot lines are not used: their
 // terms are unclear). sw.js keeps its own copy of the boxes, each grown ~10 km (counties_test checks they match).
+// 1.1: Los Angeles County, also simply there (Settings › Counties), with its saved map, radar, NWS warnings, gauges and fires; its lot lines,
+// public land, drainages and fire weather zones are not in this version (no data built; lot lines would need the county's terms first).
 'use strict';
 
 export const COUNTIES = [
@@ -37,6 +43,7 @@ export const COUNTIES = [
     firewx: { zones: ['ORZ692', 'ORZ693', 'ORZ695'], forecastZones: ['ORZ050', 'ORZ502'], office: 'Pendleton office' },
     gaugeBox: [-118.15, 44.75, -116.35, 46.15], fireBox: [-118.45, 44.6, -116.1, 46.3], gaugeLimit: 1000,
     mapMb: 152, savedByDefault: false,   // v019: was true (saved by itself 15 s after the app opened); a phone that kept it keeps it (view.js)
+    beamRegion: 'inw',
   },
   {
     id: 'lane', name: 'Lane County, Oregon', short: 'Lane County',
@@ -48,6 +55,7 @@ export const COUNTIES = [
       office: 'Portland and Medford offices' },
     gaugeBox: [-124.33, 43.34, -121.67, 44.39], fireBox: [-124.63, 43.14, -121.37, 44.59], gaugeLimit: 3000,
     mapMb: 149, savedByDefault: false,
+    beamRegion: 'inw',
   },
   {
     id: 'douglas', name: 'Douglas County, Oregon', short: 'Douglas County',
@@ -65,6 +73,22 @@ export const COUNTIES = [
       office: 'Medford and Portland offices' },
     gaugeBox: [-124.39, 42.6, -121.87, 44.04], fireBox: [-124.69, 42.4, -121.57, 44.24], gaugeLimit: 3000,
     mapMb: 190, savedByDefault: false,
+    beamRegion: 'inw',
+  },
+  {
+    id: 'losangeles', name: 'Los Angeles County, California', short: 'Los Angeles County',
+    // the mainland's box and outline, from the US Census Bureau's TIGER/Line boundary (TIGERweb, read Nov-30-2026); Santa Catalina and San
+    // Clemente Islands are in the county but left out of both, so a place on them is outside the app's area
+    bbox: [33.65955, -118.95172, 34.8233, -117.64637], home: { lat: 34.0522, lon: -118.2437, label: 'Los Angeles, CA' },
+    boundary: 'data/county_losangeles.json',
+    parcels: null,   // not in this version: no lot data built, and the county's terms would need checking first
+    drainages: null, lands: null, firewx: null,   // not built for this county: left off its screens (basic)
+    gaugeBox: [-119.05, 33.56, -117.55, 34.92], fireBox: [-119.35, 33.36, -117.25, 35.12], gaugeLimit: 3000,
+    // the saved map: 4,509 tiles (no wilderness close-ups: no public land data), its sizes measured on the county's own tiles (city roads
+    // draw bigger tiles than Wallowa's)
+    mapMb: 86, tileKb: { 'usgs-img': 16, 'usgs-relief': 10, 'usgs-topo': 22, roads: 57, gibs: 13 }, savedByDefault: false,
+    basic: true,
+    beamRegion: 'socal',
   },
 ];
 

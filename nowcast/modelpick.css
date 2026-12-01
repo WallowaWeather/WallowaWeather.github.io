@@ -23,6 +23,11 @@
 .mp-chip .mp-ic { width: 20px; height: 20px; }
 .mp-chip-pct { font-weight: 500; color: var(--nc-ink-2, var(--text-2)); font-variant-numeric: tabular-nums; }
 .mp-chip-pct:empty { display: none; }
+/* 1.1: a model shown where it was never tested (BEAM in Southern California): a small tag in the chip, a line under its row */
+.mp-chip-tag { padding: 3px 6px; border-radius: var(--r-pill, 999px); font-size: 10.5px; font-weight: 750; letter-spacing: .04em; color: #1A1200; background: #F2C14E; }
+.mp-chip-tag[hidden], .mp-untested[hidden] { display: none; }
+.mp-untested { color: #E0A93A; font-weight: 600; }
+@media (prefers-color-scheme: light) { .mp-untested { color: #8A5A00; } }
 .mp-chev { width: 12px; height: 12px; color: var(--nc-ink-2, var(--text-2)); stroke-width: 2.2; transition: transform var(--d-2, 160ms) var(--ease-out, ease-out); }
 .mp.mp-open .mp-chev { transform: rotate(180deg); }
 

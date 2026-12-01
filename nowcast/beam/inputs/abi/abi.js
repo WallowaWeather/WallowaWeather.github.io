@@ -1,6 +1,6 @@
 // Part of BEAM's phone code (kept identical to BEAM's own build).
 // js/inputs/abi/abi.js - BEAM input channels 25-28 (cloud-top temperature, its 10 / 30-min cooling, overshooting top) from GOES-West
-// ABI L2 CMIPC band 13 (10.3 um) files in NOAA's public bucket, built exactly as BEAM's Python does (ww_pull_updraft.py + ww_feed2.sample):
+// ABI L2 CMIPC band 13 (10.3 um) files in NOAA's public bucket, built exactly as BEAM's Python does (its satellite download, then its training feed):
 //   - scan rule: for each of t0, t0-10, t0-30 min, the newest band-13 CONUS scan whose start (to the second) lies in [t - 16, t - 6] min;
 //   - nearest ABI pixel of each BEAM pixel by the GOES-R PUG fixed-grid formulas (no parallax correction), with the frame's lat / lon
 //     rounded to float32 (as the training grid stored them);
@@ -11,15 +11,20 @@
 //   import { buildABI } from './abi.js';
 //   const r = await buildABI(new Date('2025-07-22T00:10:00Z'), { fetch, cache, signal });
 //   // -> { ch: {25, 26, 27, 28: Float32Array(304 * 304)}, ok, missing, urls, bytes, ms, scans, bt: {0, 10, 30: Uint8Array} }
+// Regions (runner/regions.js): opts.region picks the frame (default the Inland Northwest's); the frame's lat / lon and each scan
+// layout's pixel map are made once per region, and the per-scan product is cached per region ('<url>#beam-abi13-v1/<region>').
 import { H5File, httpSource } from '../../../stormscope/prep/hdf5.js';
 import { hrrrLatLon } from '../../../stormscope/lcc.js';
 import { s3List, makeCtx, objectUrl } from '../../../stormscope/prep/s3.js';
+import { regionOf, frameKey } from '../../runner/regions.js';
 
-export const FRAME = { row0: 689, col0: 260, S: 304 };   // BEAM's frame in the full HRRR grid (rows from the south)
+export const FRAME = { row0: 689, col0: 260, S: 304 };   // the Inland Northwest's frame in the full HRRR grid (rows from the south); every region's: regions.js
 export const LAGS = [0, 10, 30];                          // minutes before t0: bt, bt 10 min ago, bt 30 min ago
 const S = FRAME.S, N = S * S, MIN = 60000;
 const BT0 = 170, BTSTEP = 0.5, MISSING = 255;
 const VERSION = 'beam-abi13-v1';                          // the cached per-scan product (bump if the lookup or quantisation changes)
+/** the cache key of a scan's product on a region's frame */
+export const scanKey = (url, region) => `${url}#${VERSION}/${regionOf(region).id}`;
 const HEAD = 81920, TAIL = 65536;                         // metadata reads: first 80 KB; the last 64 KB when the root group lives there
 
 /** the bucket of the training pull: GOES-17 before 2023-01-04, GOES-18 after */
@@ -34,19 +39,22 @@ const MODES = ['M6', 'M3'];   // the CONUS modes that carry band 13 (listing the
 export function rint(x) { const r = Math.round(x); return r - x === 0.5 && r % 2 !== 0 ? r - 1 : r; }
 
 // ------------------------------------------------------------------------------------------------------------ the frame's lat / lon
-let LATLON = null;
-function frameLatLon() {   // float32-rounded, as the training grid (grid.npz) stored them; then used as float64
-  if (LATLON) return LATLON;
-  const lat = new Float64Array(N), lon = new Float64Array(N);
+const LATLON = new Map();   // frame -> { lat, lon }
+function frameLatLon(region) {   // float32-rounded, as the training grid (grid.npz) stored them; then used as float64
+  const R = regionOf(region), k = frameKey(R), had = LATLON.get(k);
+  if (had) return had;
+  const F = R.frame, lat = new Float64Array(N), lon = new Float64Array(N);
   for (let r = 0; r < S; r++) for (let c = 0; c < S; c++) {
-    const ll = hrrrLatLon(FRAME.col0 + c, FRAME.row0 + r);
+    const ll = hrrrLatLon(F.col0 + c, F.row0 + r);
     lat[r * S + c] = Math.fround(ll.lat); lon[r * S + c] = Math.fround(ll.lon);
   }
-  return (LATLON = { lat, lon });
+  if (LATLON.size >= 4) LATLON.delete(LATLON.keys().next().value);
+  const v = { lat, lon }; LATLON.set(k, v);
+  return v;
 }
 
 const RAD = Math.PI / 180;   // numpy.radians / math.radians multiply by this constant
-/** lat / lon (deg) -> ABI fixed-grid scan angles x, y (rad): GOES-R PUG, in the order ww_pull_updraft.scan_angles evaluates them */
+/** lat / lon (deg) -> ABI fixed-grid scan angles x, y (rad): GOES-R PUG, in the order BEAM's Python evaluates them */
 export function scanAngles(lat, lon, p) {
   const a = p.a, b = p.b, h = p.H, l0 = p.lon0 * RAD, phi = lat * RAD, lam = lon * RAD;
   const pc = Math.atan((b * b) / (a * a) * Math.tan(phi)), cpc = Math.cos(pc);
@@ -55,13 +63,13 @@ export function scanAngles(lat, lon, p) {
   return [Math.asin(-sy / Math.sqrt(sx * sx + sy * sy + sz * sz)), Math.atan(sz / sx)];
 }
 
-const GEO = new Map();   // geometry key -> pixel map (computed once per satellite / sector layout)
+const GEO = new Map();   // frame + geometry key -> pixel map (computed once per region and satellite / sector layout)
 /** -> { chunks: ['row,col' keys], pc: Int32Array (chunk number per pixel, -1 = outside the scan), po: Int32Array (element in chunk) } */
-function pixelMap(g) {
-  const key = [g.bucket, g.x0, g.dx, g.y0, g.dy, g.NY, g.NX, g.cr, g.cc, g.p.a, g.p.b, g.p.H, g.p.lon0].join('|');
+function pixelMap(g, region = null) {
+  const key = [frameKey(region), g.bucket, g.x0, g.dx, g.y0, g.dy, g.NY, g.NX, g.cr, g.cc, g.p.a, g.p.b, g.p.H, g.p.lon0].join('|');
   let m = GEO.get(key);
   if (m) return m;
-  const { lat, lon } = frameLatLon(), pc = new Int32Array(N).fill(-1), po = new Int32Array(N), chunks = [], at = new Map();
+  const { lat, lon } = frameLatLon(region), pc = new Int32Array(N).fill(-1), po = new Int32Array(N), chunks = [], at = new Map();
   for (let i = 0; i < N; i++) {
     const [gx, gy] = scanAngles(lat[i], lon[i], g.p);
     if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue;
@@ -105,7 +113,7 @@ async function listHour1(ctx, bucket, hourMs, cache, now, id) {
   return out;
 }
 
-/** the newest band-13 scan that started 6-16 min before t (ms) -> {start, key, size} | null (ww_pull_updraft.pick_scan) */
+/** the newest band-13 scan that started 6-16 min before t (ms) -> {start, key, size} | null (as BEAM's Python picks it) */
 export async function pickScan(ctx, t, cache, now = Date.now()) {
   const lo = t - 16 * MIN, hi = t - 6 * MIN, seen = new Set(), cands = [];
   for (const h of [lo, hi]) {   // the hours of t - 16 and t - 6, each in the bucket of that time
@@ -129,8 +137,9 @@ function intReader(dt, unsigned) {   // element decoder of a fixed-point dataset
   throw new Error(`ABI: CMI element size ${sz} not supported`);
 }
 
-/** read one scan file -> Uint8Array(N) of (K - 170) / 0.5 steps, 255 = missing (ww_pull_updraft.abi_bt + its quantisation) */
-export async function readScan(url, size, bucket, { fetchFn, signal, onBytes } = {}) {
+/** read one scan file -> Uint8Array(N) of (K - 170) / 0.5 steps, 255 = missing (the training pull's brightness temperature, quantised as
+ *  it stored it), on the region's frame (default the Inland Northwest's) */
+export async function readScan(url, size, bucket, { fetchFn, signal, onBytes, region = null } = {}) {
   const src = httpSource(url, { fetchFn, signal, page: 8192, prefetch: HEAD, size, onBytes });
   const f = await H5File.open(src);
   if (f.root >= HEAD && size > HEAD) await src.read(Math.max(HEAD, size - TAIL), size - Math.max(HEAD, size - TAIL));   // older layout
@@ -154,7 +163,7 @@ export async function readScan(url, size, bucket, { fetchFn, signal, onBytes } =
     p: { a, b: one(pa.semi_minor_axis), H: one(pa.perspective_point_height) + a, lon0: one(pa.longitude_of_projection_origin) },
   };
   if (![g.x0, g.dx, g.y0, g.dy, g.p.a, g.p.b, g.p.H, g.p.lon0].every(Number.isFinite)) throw new Error('ABI: fixed-grid metadata missing');
-  const map = pixelMap(g);
+  const map = pixelMap(g, region);
   let list, blobs;
   if (contiguous) {
     if (cmi.layout.addr < 0) throw new Error('ABI: CMI has no data');
@@ -185,7 +194,7 @@ export async function readScan(url, size, bucket, { fetchFn, signal, onBytes } =
 }
 
 // ------------------------------------------------------------------------------------------------------------ the channels
-/** three uint8 frames (t0, t0-10, t0-30) -> channels 25-28 after the model scaling (ww_feed2.sample), NaN -> 0 */
+/** three uint8 frames (t0, t0-10, t0-30) -> channels 25-28 after the model scaling (the training feed's), NaN -> 0 */
 export function channels(q0, q1, q3) {
   const c25 = new Float32Array(N), c26 = new Float32Array(N), c27 = new Float32Array(N), c28 = new Float32Array(N);
   const bt = (v) => (v < MISSING ? BT0 + BTSTEP * v : NaN);
@@ -220,7 +229,7 @@ export function channels(q0, q1, q3) {
 // ------------------------------------------------------------------------------------------------------------ the builder
 /**
  * @param {Date} t0  the frame time (UTC, a 10-minute mark)
- * @param {{fetch?, cache?: {get(url), set(url, ArrayBuffer)}, signal?, now?: number}} opts
+ * @param {{fetch?, cache?: {get(url), set(url, ArrayBuffer)}, signal?, now?: number, region?: string | object}} opts (region: regions.js, default the Inland Northwest)
  * ok is false when any of the three scans is missing; ch is then still exactly what BEAM was trained on for that case (zeros where a
  * scan is missing). Each missing entry says which and why: kind 'gap' (no scan in the window: a satellite gap, as in training),
  * 'not-posted' (t0 is too recent for that window), 'error' (a read failed).
@@ -228,7 +237,7 @@ export function channels(q0, q1, q3) {
 export async function buildABI(t0, opts = {}) {
   const fetchFn = opts.fetch || ((u, o) => globalThis.fetch(u, o)), cache = opts.cache, signal = opts.signal;
   const clock = () => (globalThis.performance ? performance.now() : Date.now()), tStart = clock();
-  const now = opts.now ?? Date.now(), T0 = t0.getTime();
+  const now = opts.now ?? Date.now(), T0 = t0.getTime(), region = regionOf(opts.region);
   const ctx = makeCtx({ fetchFn, signal });
   ctx.urls = [];
   const missing = [], scans = [], urls = ctx.urls;
@@ -240,14 +249,14 @@ export async function buildABI(t0, opts = {}) {
       if (now < t - MIN) { missing.push({ what: `ABI t0-${lag}`, why: 'not posted yet (scan window ends after now)', kind: 'not-posted' }); return null; }
       const s = await pickScan(ctx, t, cache, now);
       if (!s) { missing.push({ what: `ABI t0-${lag}`, why: 'no band-13 scan started 6-16 min before', kind: 'gap' }); return null; }
-      const url = objectUrl(bucketFor(t), s.key), id = `${url}#${VERSION}`;
+      const url = objectUrl(bucketFor(t), s.key), id = scanKey(url, region);
       Object.assign(info, { key: s.key.split('/').pop(), start: new Date(s.start).toISOString() });
       if (cache) {
         const hit = await cache.get(id);
         if (hit && hit.byteLength === N) { info.from = 'cache'; return new Uint8Array(hit); }
       }
       urls.push(url);
-      const r = await readScan(url, s.size, bucketFor(t), { fetchFn, signal, onBytes: (n) => { bytes += n; } });
+      const r = await readScan(url, s.size, bucketFor(t), { fetchFn, signal, region, onBytes: (n) => { bytes += n; } });
       Object.assign(info, { from: 'net', bytes: r.bytes, requests: r.requests, chunks: r.chunks, layout: r.layout });
       if (cache) await cache.set(id, r.q.slice().buffer);
       return r.q;

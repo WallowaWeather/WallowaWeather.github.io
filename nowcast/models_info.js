@@ -11,6 +11,12 @@ export const BEAM_SIZE_MB = 25;
 
 export const EXPERIMENTAL = 'Experimental · never an official warning';
 export const FOLLOW_NWS = 'For warnings, follow the National Weather Service.';
+/** 1.1: BEAM where it was never trained or tested (a county whose BEAM region has trained: false, nowcast/beam/runner/regions.js): every
+ *  place it shows there says so - the model chip, its Settings page, the card, its warnings and their public posts - and its blind-test
+ *  scores (the strengths and weaknesses below) are not shown there: they were measured in the Inland Northwest only */
+export const UNTESTED_TAG = 'EXPERIMENTAL';
+export const untestedLine = (where) => `EXPERIMENTAL: trained on the Inland Northwest; not tested in ${where}.`;
+export const UNTESTED_SKILL = 'BEAM’s strengths and weaknesses come from blind tests in the Inland Northwest. It has not been tested here, so they do not apply: treat what it shows here as an experiment.';
 
 export const MODELS = [
   {

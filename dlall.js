@@ -1,16 +1,15 @@
-// dlall.js - Wallowa Weather's "Download all" (Josh, Nov-08-2026: "Since we are working from 3 models they should have a download all
-// button with an advisement the amount of data and that it would be faster on WiFi. That landed bubble should be nearly the first thing
-// they see after the add to homescreen instruction page"). The three forecast models with their sizes and the total, a Wi-Fi note
+// dlall.js - Wallowa Weather's "Download all" (one button for the three models, with how much data that is and that Wi-Fi is faster;
+// its bubble comes nearly first, after the install page). The three forecast models with their sizes and the total, a Wi-Fi note
 // (stronger on cellular or with Data Saver on), a check that the phone has room, then the downloads one after another with one
 // progress bar and a tick per model. A bubble once (an installed app's first launch, or after the landing's "Continue in the browser"),
 // and again as Settings › Download all. No model can run here (no WebGPU): it says so instead of offering them.
-// v019 (Josh, Nov-09-2026: "County map download should be lumped with model downloads"): the county map is one more line, after the
+// v019 (the county map downloads with the models): the county map is one more line, after the
 // models (it no longer downloads by itself): its size in the total, the Wi-Fi note and the room check; it needs no WebGPU, so a phone
 // that can't run the models is still offered it. Its line comes from the app (models() with id 'map', its own name and short line).
-// The downloads are a queue (Josh: "Not in parallel"): one at a time, each only once the one before has settled; one that stops short
+// The downloads are a queue (not in parallel): one at a time, each only once the one before has settled; one that stops short
 // does not stop the rest, and the end names what stopped.
 // The sizes are the app's own (ww.js: each pack's byte count once its list is read, else its known size; DGMR's is the low-memory
-// model's when this phone gets that one; the map's: offline.js's plan). Plain functions first (tests/landing_test.mjs), then the view.
+// model's when this phone gets that one; the map's: offline.js's plan). Plain functions first, then the view.
 // Styles: landing.css (dl-).
 //   const D = createDownloadAll({ models() -> [{ id, bytes, have, ready, downloading, pct, precision?, name?, short? }], caps() -> Promise<{ id: { supported, reason } }>,
 //                                 download(id, { signal }) -> Promise, estimate() -> Promise<{ quota, usage }>, connection() -> navigator.connection,
@@ -104,7 +103,7 @@ export function createDownloadAll(hooks) {
     const room = roomCheck(est, p.needBytes);
     if (room) { R.phase = 'noroom'; R.msg = room; paint(); return; }
     R.ctl = new AbortController(); R.start = p; R.phase = 'running'; paint(); poll();
-    // v019 (Josh, Nov-09-2026: "Download all likely needs to be a queue of downloads. Not in parallel"): one at a time, in ORDER (the
+    // v019 (a queue, not in parallel): one at a time, in ORDER (the
     // models, then the county map); each starts once the one before has settled and no model is downloading by its own button; one that
     // stops short does not stop the rest (until v018 it did): the end names what stopped
     const signal = R.ctl.signal, stopped = [], stateOf = (id) => list().find((x) => x.id === id) || {};

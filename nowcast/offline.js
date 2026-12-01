@@ -4,7 +4,7 @@
 // are not saved ahead (no published terms): they load as you look, as before.
 // v014 (the other counties are simply there): Settings › Counties keeps any of the app's counties (counties.js) the
 // same way: each in its own cache (countyCache), saved one county at a time (createCountyMaps); sw.js answers every kept county's tiles.
-// v019 (Josh, Nov-09-2026: "County map download should be lumped with model downloads"): a map is saved only once the person chooses it
+// v019 (the county map downloads with the models): a map is saved only once the person chooses it
 // (its switch; Wallowa's also in Download all, dlall.js), never by itself; Download all's Cancel pauses it (pause / resume / settled).
 'use strict';
 
@@ -106,9 +106,11 @@ export function wildTiles(polys, z, bbox) {
   return result;
 }
 
-export function countyPlan({ bbox, home, wild = [] }) {
+/** a county's tiles to save. kb: 1.1, the county's own mean tile sizes (counties.js tileKb) where they differ from KB's (Wallowa's) */
+export function countyPlan({ bbox, home, wild = [], kb = null }) {
   const rawPlan = [];
   const seenUrls2 = new Set();
+  const K = kb ? Object.assign({}, KB, kb) : KB;
 
   function addGroup(src, z, tiles) {
     for (const [x, y] of tiles) {
@@ -121,7 +123,7 @@ export function countyPlan({ bbox, home, wild = [] }) {
       const dLon = (cx - home.lon) * Math.cos(home.lat * Math.PI / 180);
       const dLat = cy - home.lat;
       const distSq = dLon * dLon + dLat * dLat;
-      const kb = src.id === 'roads' ? KB.roads : (KB[src.id] || 20);
+      const kb = src.id === 'roads' ? K.roads : (K[src.id] || 20);
       rawPlan.push({ url, kb, distSq, srcId: src.id, z });
     }
   }
@@ -303,7 +305,7 @@ export function createCountyMaps({ counties, kept, planOf, isBusy = () => false,
   const tell = (id) => { try { onChange(id, status(id)); } catch (e) { /* */ } };
   function estimateMb(id) {   // before its plan is made: the county's own figure (mapMb), else the plan without the wilderness close-ups
     const c = byId(id); if (!c) return 0;
-    if (!est.has(id)) est.set(id, c.mapMb || Math.round(countyPlan({ bbox: c.bbox, home: c.home }).reduce((a, p) => a + p.kb, 0) / 1024));
+    if (!est.has(id)) est.set(id, c.mapMb || Math.round(countyPlan({ bbox: c.bbox, home: c.home, kb: c.tileKb }).reduce((a, p) => a + p.kb, 0) / 1024));
     return est.get(id);
   }
   async function saverOf(c) {

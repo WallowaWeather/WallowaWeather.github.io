@@ -18,7 +18,7 @@ import { COUNTIES, countyAt } from './nowcast/counties.js';   // v014: the app's
 import { speedTuneHooks } from './nowcast/tune/ui.js';   // SPEED TUNE: Settings > Speed tune
 import { shareInto } from './share.js';   // 1.0.2: Settings › Share the app
 
-export const VERSION = 'Wallowa Weather 1.0.3';
+export const VERSION = 'Wallowa Weather 1.1';
 // the app's area: Wallowa County (its name, box and home: the town of Wallowa); v014: it forecasts, searches and runs nowcasts inside any of its counties
 const AREA = { app: 'Wallowa Weather', name: COUNTIES[0].name, bbox: COUNTIES[0].bbox, home: COUNTIES[0].home, counties: COUNTIES, countyAt,
   contains(lat, lon) { return !!countyAt(lat, lon); } };
@@ -217,7 +217,7 @@ NC = initNowcast({ Q: () => Q, section: $('v-nowcast'),
 
 // ---------------------------------------------------------------------------------------------- LANDING: Download all + the copyright bar
 // Download all (dlall.js): the three models one after another, smallest first, through the same download() as Settings' buttons; v019
-// (Josh, Nov-09-2026: "County map download should be lumped with model downloads"): then the county map, the view's (its line and size;
+// (the county map downloads with the models): then the county map, the view's (its line and size;
 // its download = its switch on, then its save). It no longer downloads by itself.
 const DL_KEY = { beam: 'beam', dgmr: 'dgmr', stormscope: 'ss' };
 const countyMap = () => (NC && NC.view && NC.view.countyMap) || null;   // null where maps can't be saved (no Cache API)

@@ -23,23 +23,30 @@
 //
 //   import { buildGLM, glmEarliestRun, glmLatestT0 } from './glm.js'
 //   const r = await buildGLM(t0, { fetch, cache, signal })   // see BUILD.md: { ch: {9, 10, 11}, ok, missing, urls, bytes, ms }
+//
+// Regions (runner/regions.js): opts.region picks the frame and the box (default the Inland Northwest's: the training pull's box below;
+// a region without a box of its own counts every flash over its frame). A file's in-box flashes are cached per region
+// ('<url>#beam-glm-flashes-v1/<region>'); the files and listings are the same for every region.
 import { H5File, H5Dataset, bytesSource } from '../../../stormscope/prep/hdf5.js';
+import { regionOf, glmBoxOf } from '../../runner/regions.js';
 
 const MIN = 60e3;
 export const FRAME_MS = 10 * MIN;
 export const GLM_CHANNELS = [9, 10, 11];
-export const BEAM_FRAME = { row0: 689, col0: 260, size: 304 };
+export const BEAM_FRAME = { row0: 689, col0: 260, size: 304 };   // the Inland Northwest's (the default region)
 export const GLM_SLOT_MINUTES = [0, 2, 4, 6, 8];            // the sampled files of a frame start at these minutes (second < 20)
 export const GLM_LAST_FILE_START_MS = 8 * MIN;              // the last needed file starts at t0 + 8:00
 export const GLM_POSTED_AFTER_START_MS = 60e3;              // a file is expected in the bucket by 60 s after it starts
 export const GLM_GAP_AFTER_START_MS = 5 * MIN;              // not there 5 min after it starts: a gap, as the backtest had them
-const BOX = { lat0: 41, lat1: 50, lon0: -122, lon1: -110 }; // ww_pull.py BOX (42..49 N, 121..111 W) widened by 1 degree
+const BOX = { lat0: 41, lat1: 50, lon0: -122, lon1: -110 }; // the training pull's box (42..49 N, 121..111 W) widened by 1 degree (= regions.js inw's glmBox)
 const GOES17_BEFORE = Date.UTC(2023, 0, 4);
 const S = BEAM_FRAME.size, NPIX = S * S;
 const PRE_GAP = 4096, DATA_GAP = 16384, MISS_MIN = 4096;
 const CACHE_TAG = '#beam-glm-flashes-v1';
+/** the cache key of a file's in-box flashes for a region */
+export const flashesKey = (url, region) => `${url}${CACHE_TAG}/${regionOf(region).id}`;
 
-// ------------------------------------------------------------------------------------------------ the HRRR Lambert grid (ww_pull)
+// ------------------------------------------------------------------------------------------------ the HRRR Lambert grid
 const R_E = 6371229.0, DEG = Math.PI / 180, PHI1 = 38.5 * DEG, LON0 = 262.5 * DEG, DX = 3000.0, TWO_PI = 2 * Math.PI;
 const NN = Math.sin(PHI1), FF = Math.cos(PHI1) * Math.tan(Math.PI / 4 + PHI1 / 2) ** NN / NN;
 const rho = (phi) => R_E * FF / Math.tan(Math.PI / 4 + phi / 2) ** NN;
@@ -53,11 +60,12 @@ function lccXY(lat, lon) {
 const [X1, Y1] = lccXY(21.138123, 237.280472);   // the HRRR grid's first point
 /** numpy's round (half to even) */
 function rint(v) { const f = Math.floor(v), d = v - f; return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1); }
-/** lat / lon -> index into BEAM's 304 x 304 frame (row from the south, row-major), or -1 outside it */
-export function framePixel(lat, lon) {
-  const [x, y] = lccXY(lat, lon), r = rint((y - Y1) / DX) - BEAM_FRAME.row0, c = rint((x - X1) / DX) - BEAM_FRAME.col0;
+function pixelOn(F, lat, lon) {
+  const [x, y] = lccXY(lat, lon), r = rint((y - Y1) / DX) - F.row0, c = rint((x - X1) / DX) - F.col0;
   return r >= 0 && r < S && c >= 0 && c < S ? r * S + c : -1;
 }
+/** lat / lon -> index into a region's 304 x 304 frame (row from the south, row-major; default the Inland Northwest's), or -1 outside it */
+export function framePixel(lat, lon, region = null) { return pixelOn(region == null ? BEAM_FRAME : regionOf(region).frame, lat, lon); }
 const LUT = new Float32Array(256);
 for (let n = 0; n < 256; n++) LUT[n] = Math.fround(Math.log1p(n)) / 2;
 
@@ -81,7 +89,7 @@ function goesWest(t) { return t < GOES17_BEFORE ? { bucket: 'noaa-goes17', plat:
 const p2 = (v, n = 2) => String(v).padStart(n, '0');
 const doy = (t) => { const d = new Date(t); return Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5) + 1; };
 const iso = (t) => new Date(t).toISOString().replace('.000Z', 'Z');
-/** a GLM key's start time (ww_pull: key.split('_s')[1][:13] as %Y%j%H%M%S) -> ms, or NaN */
+/** a GLM key's start time (as BEAM's Python reads it: key.split('_s')[1][:13] as %Y%j%H%M%S) -> ms, or NaN */
 function keyStart(key) {
   const i = key.indexOf('_s'); if (i < 0) return NaN;
   const s = key.slice(i + 2, i + 15); if (!/^\d{13}$/.test(s)) return NaN;
@@ -213,7 +221,7 @@ async function openByName(src, size, learn) {
   }
   return { ds, at, lay };
 }
-/** dataset values as ww_pull's var(): float64, _FillValue -> NaN, * scale_factor + add_offset (no _Unsigned, as h5py there) */
+/** dataset values as BEAM's Python reads them: float64, _FillValue -> NaN, * scale_factor + add_offset (no _Unsigned, as h5py there) */
 function values(ds, a, raw) {
   const n = ds.shape[0], t = ds.dtype, le = t.le, dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), out = new Float64Array(n);
   const one = (v) => (Array.isArray(v) ? v[0] : v);
@@ -230,22 +238,22 @@ function values(ds, a, raw) {
   }
   return out;
 }
-/** the flashes inside the box, interleaved [lat, lon, ...] */
-function inBox(la, lo) {
+/** the flashes inside the box (default the Inland Northwest's), interleaved [lat, lon, ...] */
+function inBox(la, lo, box = BOX) {
   const keep = [];
   for (let i = 0; i < la.length; i++) {
     const y = la[i], x = lo[i];
-    if (Number.isFinite(y) && Number.isFinite(x) && y >= BOX.lat0 && y <= BOX.lat1 && x >= BOX.lon0 && x <= BOX.lon1) keep.push(y, x);
+    if (Number.isFinite(y) && Number.isFinite(x) && y >= box.lat0 && y <= box.lat1 && x >= box.lon0 && x <= box.lon1) keep.push(y, x);
   }
   return { pts: Float64Array.from(keep), total: la.length };
 }
 
 /** one GLM file -> { pts, total, how, requests, bytes } (pts = in-box flashes) */
 async function readFile(obj, ctx) {
-  const url = `https://${obj.bucket}.s3.amazonaws.com/${obj.key.split('/').map(encodeURIComponent).join('/')}`;
+  const url = `https://${obj.bucket}.s3.amazonaws.com/${obj.key.split('/').map(encodeURIComponent).join('/')}`, key = flashesKey(url, ctx.region);
   obj.url = url;
   if (ctx.cache) {
-    try { const hit = await ctx.cache.get(url + CACHE_TAG); if (hit != null) { ctx.net.urls.add(url); return { pts: new Float64Array(hit), total: null, how: 'cache', requests: 0, bytes: 0 }; } } catch (e) { /* no cache */ }
+    try { const hit = await ctx.cache.get(key); if (hit != null) { ctx.net.urls.add(url); return { pts: new Float64Array(hit), total: null, how: 'cache', requests: 0, bytes: 0 }; } } catch (e) { /* no cache */ }
   }
   let o, src, how;
   if (ctx.read === 'whole') {
@@ -263,8 +271,8 @@ async function readFile(obj, ctx) {
   const ch = await Promise.all(o.ds.map((d) => d.chunks()));
   if (src.prefetch) await src.prefetch(ch.flat().map((k) => [k.addr, k.size]), DATA_GAP);
   const raw = await Promise.all(o.ds.map((d) => d.readAll({ gap: DATA_GAP })));
-  const r = inBox(values(o.ds[0], o.at[0], raw[0]), values(o.ds[1], o.at[1], raw[1]));
-  if (ctx.cache) { try { await ctx.cache.set(url + CACHE_TAG, r.pts.buffer.slice(0)); } catch (e) { /* no cache */ } }
+  const r = inBox(values(o.ds[0], o.at[0], raw[0]), values(o.ds[1], o.at[1], raw[1]), ctx.box);
+  if (ctx.cache) { try { await ctx.cache.set(key, r.pts.buffer.slice(0)); } catch (e) { /* no cache */ } }
   return { ...r, how, requests: src.requests, bytes: src.bytes, misses: src.misses || 0 };
 }
 
@@ -311,7 +319,8 @@ async function listFrame(fr, ctx) {
 /**
  * BEAM channels 9-11 for frame time t0 (a 10-minute mark, UTC).
  * opts: { fetch, cache, signal, now = Date.now(), read: 'ranges' (default) | 'whole' (one GET per file) | 'by-name' (ranges, no layouts),
- *         asOf: replay only - treat files posted after this time as not posted yet (and now = asOf), layouts: test hook - the known layouts to try }
+ *         asOf: replay only - treat files posted after this time as not posted yet (and now = asOf), layouts: test hook - the known layouts to try,
+ *         region: runner/regions.js (default the Inland Northwest) }
  * -> { ch: {9, 10, 11: Float32Array(304 * 304)}, ok, missing: [{ ch, what, t, why, pending, kind }], urls, bytes, ms,
  *      requests, ready_at, frames: [{ ch, start, files, used, flashes }], files: [{ ch, key, start, how, requests, bytes, flashes_in_box }] }
  */
@@ -320,7 +329,8 @@ export async function buildGLM(t0, opts = {}) {
   if (!Number.isFinite(T0) || T0 % FRAME_MS !== 0) throw new Error('buildGLM: t0 must be a 10-minute mark (UTC)');
   const tick = () => (globalThis.performance ? globalThis.performance.now() : Date.now()), t1 = tick();
   const asOf = opts.asOf != null ? +new Date(opts.asOf) : null, now = asOf != null ? asOf : opts.now != null ? +new Date(opts.now) : Date.now();
-  const ctx = { net: makeNet(opts), cache: opts.cache, read: opts.read || 'ranges', layouts: opts.layouts || KNOWN_LAYOUTS };
+  const region = regionOf(opts.region);
+  const ctx = { net: makeNet(opts), cache: opts.cache, read: opts.read || 'ranges', layouts: opts.layouts || KNOWN_LAYOUTS, region, box: glmBoxOf(region) };
   const frames = glmFrames(T0), missing = [], fileRows = [], ch = {};
   const lists = await Promise.all(frames.map((fr) => listFrame(fr, ctx).then((sel) => ({ sel }), (e) => ({ err: e }))));
   const jobs = [];
@@ -354,7 +364,7 @@ export async function buildGLM(t0, opts = {}) {
     }
     fr.used++;
     let nIn = 0;
-    for (let i = 0; i < r.pts.length; i += 2) { const p = framePixel(r.pts[i], r.pts[i + 1]); if (p >= 0) { cnt[fi][p]++; nIn++; } }
+    for (let i = 0; i < r.pts.length; i += 2) { const p = pixelOn(region.frame, r.pts[i], r.pts[i + 1]); if (p >= 0) { cnt[fi][p]++; nIn++; } }
     fr.flashes += nIn;
     fileRows.push({ ch: fr.ch, key: o.key, start: iso(o.start), how: r.how, requests: r.requests, bytes: r.bytes, flashes_in_box: r.pts.length / 2, flashes_in_frame: nIn, flashes_total: r.total, misses: r.misses || 0 });
   });

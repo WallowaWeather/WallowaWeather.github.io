@@ -2,8 +2,8 @@
 
 # Wallowa Weather
 
-**Experimental.** Wallowa Weather is a free phone web app for Wallowa County, Oregon: the next 90 minutes of storms, worked
-out on your own phone. It shows NOAA radar, satellite and lightning on a map of the county, and three experimental forecast
+**Experimental.** Wallowa Weather is a free phone web app for Wallowa County, Oregon (and Los Angeles County, California, as an
+extra area: see below): the next 90 minutes of storms, worked out on your own phone. It shows NOAA radar, satellite and lightning on a map of the county, and three experimental forecast
 models that download once and run on the phone through WebGPU:
 
 - **NVIDIA StormScope** (radar, satellite and lightning, 10-minute steps to 90 minutes), quantised to 8-bit for phones;
@@ -21,6 +21,17 @@ National Weather Service warnings are always shown first, in their own outlines.
 Open **https://wallowaweather.github.io/** in Chrome on an Android phone, then use the browser menu's **Install app** (or **Add to Home
 screen**). On an iPhone, open it in Safari and use **Share > Add to Home Screen**. The menu inside the app has a step-by-step
 install guide. The map, radar and NWS warnings work at once; each forecast model is a one-time download (in Settings).
+
+## Los Angeles County
+
+Los Angeles County, California, is an extra area: open **Settings › Counties** and tap **Show it on the map**. There the app
+shows the map with its roads and place names, NOAA radar, NWS warnings, stream gauges and current fires, and you can download
+the county's map to keep on your phone (about 86 MB, in the same list). Lot lines, public land, drainages and fire weather
+zones are not offered there.
+
+> **BEAM is EXPERIMENTAL in Los Angeles County.** It was trained on the Inland Northwest and has not been tested in Southern
+> California, so its strengths and weaknesses from the Inland Northwest's blind tests do not apply there: treat what it shows
+> there as an experiment. Everything BEAM shows in Los Angeles County says EXPERIMENTAL.
 
 ## Screenshots
 

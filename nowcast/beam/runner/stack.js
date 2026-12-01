@@ -1,18 +1,18 @@
 // Part of BEAM's phone code (kept identical to BEAM's own build).
-// js/runner/stack.js - BEAM's 40-channel input stack, assembled exactly as the backtest's Python does it (ww_feed2.sample +
-// ww_feed3.eval_inputs / build): channels 0-30 from the four input builders (already scaled, nan_to_num'd), 31-38 the static
+// js/runner/stack.js - BEAM's 40-channel input stack, assembled exactly as the backtest's Python does it (its training and
+// evaluation feeds): channels 0-30 from the four input builders (already scaled, nan_to_num'd), 31-38 the static
 // terrain + radar-coverage channels (the pack's beam.static, float16), 39 radar_valid; the whole stack rounded to float16
 // (round to nearest even, as numpy's astype(float16)). Layout [ch][row][col], row 0 = the SOUTH edge, 304 x 304 - the layout of
 // the golden fixtures (frames/<id>.f16.bin). Pure ES module (page, worker, Node).
 //
 //   condition 'visible': as built; ch 39 = 1.
 //   condition 'hidden' (PLAN 2.1, MRMS unreachable or its grid changed): radar channels 0-8, 12, 13 = 0, coverage ch 35-38 =
-//             [1, 1, 1, 0], ch 39 = 0 (ww_feed3.build with hide = everywhere, none = True).
+//             [1, 1, 1, 0], ch 39 = 0 (the evaluation feed, with hide = everywhere, none = True).
 'use strict';
 
 export const S = 304, N = S * S, NCH = 40, NDYN = 31;
-export const RADAR_CH = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13];          // ww_feed2.RADAR_CH
-export const HRRR_STORM_CH = [14, 15, 16, 17, 29, 30];               // ww_feed2.HRRR_STORM_CH (hidden only in 'strict')
+export const RADAR_CH = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13];          // the training feed's RADAR_CH
+export const HRRR_STORM_CH = [14, 15, 16, 17, 29, 30];               // the training feed's HRRR_STORM_CH (hidden only in 'strict')
 export const STATIC_FIRST = 31, STATIC_COUNT = 8;                    // terrain x 4, coverage x 4
 const F16_ONE = 0x3c00;
 
@@ -86,7 +86,7 @@ export function assembleStack(ch, stat, { condition = 'visible', out = null } = 
     putChannel(a, bits, o);
   }
   bits.set(stat, STATIC_FIRST * N);
-  if (hide) {   // coverage = [1, 1, 1, 0] (ww_feed3.coverage none=True); terrain (31-34) as stored
+  if (hide) {   // coverage = [1, 1, 1, 0] (the evaluation feed's coverage, none=True); terrain (31-34) as stored
     for (let c = 35; c <= 37; c++) bits.fill(F16_ONE, c * N, (c + 1) * N);
     bits.fill(0, 38 * N, 39 * N);
     bits.fill(0, 39 * N, 40 * N);

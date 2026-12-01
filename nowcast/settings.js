@@ -11,9 +11,12 @@
 //               v019: it holds the county map too, so no longer "Download all models") }
 // v014: Counties (when hooks.counties is given): the app's counties, each with its saved map's state and a switch to keep its maps on this
 // phone (switching one off asks first, then deletes its saved map).
-// BENCH TEST (Nov-08, Josh: "I need a bench test button in settings"): hooks.bench(el) fills Settings › Bench test (view.js -> bench.js).
+// BENCH TEST: hooks.bench(el) fills Settings › Bench test (view.js -> bench.js).
+// 1.1: hooks.modelHere?(id) -> null | { tag, line, skill: false }: a model shown where it was never tested (BEAM in Southern California):
+// its row and page say so, and its page leaves out its blind-test scores; hooks.counties.show?(id) puts a county on the map ("Show it on
+// the map" on its card) and a county's list item may carry a note (its card's second line).
 'use strict';
-import { MODELS, modelById, modelIcon, glyph, statusText, EXPERIMENTAL, FOLLOW_NWS } from './models_info.js';
+import { MODELS, modelById, modelIcon, glyph, statusText, EXPERIMENTAL, FOLLOW_NWS, UNTESTED_SKILL } from './models_info.js';
 
 const MB = (b) => `${Math.round((b || 0) / 1e6).toLocaleString('en-US')} MB`;   // a no-break space: "356 MB" never splits
 /** a list in a sentence: "Hail, strong storm cores, lightning" (capitals kept for names such as NOAA) */
@@ -117,8 +120,8 @@ export function buildSettings(body, hooks = {}, { doc = document, models = MODEL
       head('Settings');
       const g = group('Forecast models'), cur = call(hooks.current);
       const rows = models.map((m) => {
-        const s = statusText(statusOf(m.id), m);
-        const x = row(g, { go: 'model:' + m.id, model: m, title: m.name, badge: m.id === cur ? 'On the map' : '', sub: m.short, value: s.text, valueKind: s.kind });
+        const s = statusText(statusOf(m.id), m), here = call(hooks.modelHere, m.id) || null;   // 1.1
+        const x = row(g, { go: 'model:' + m.id, model: m, title: m.name, badge: m.id === cur ? 'On the map' : '', sub: here ? `${m.short} · ${here.tag}` : m.short, value: s.text, valueKind: s.kind });
         return { m, v: x.v };
       });
       const all = hooks.downloadAll ? row(g, { go: 'dlall', ic: 'download', title: 'Download all', sub: call(hooks.downloadAll.sub) || '' }) : null;   // LANDING
@@ -145,6 +148,8 @@ export function buildSettings(body, hooks = {}, { doc = document, models = MODEL
       const tt = mk('div', 'st-mhead-t'), h = mk('h2', 'st-h', m.name); tt.append(h, mk('p', 'st-maker', [m.long !== m.name ? m.long : '', m.long.includes(m.maker) ? '' : m.maker, m.year].filter(Boolean).join(' · ')));
       top.append(tile, tt); root.append(top);
       root.append(mk('p', 'st-exp', EXPERIMENTAL));
+      const here = call(hooks.modelHere, id) || null;   // 1.1: never tested where the map is
+      if (here) root.append(mk('p', 'st-exp st-untested', here.line));
       root.append(mk('p', 'st-what', m.what));
       // on this phone: the state, a bar while it downloads, Download / Delete (with a confirm)
       const card = mk('div', 'st-card'), stEl = mk('p', 'st-stat'), bar = mk('div', 'st-bar'), barI = mk('i'), btns = mk('div', 'st-btns'), msg = mk('p', 'st-msg');
@@ -185,12 +190,16 @@ export function buildSettings(body, hooks = {}, { doc = document, models = MODEL
       live = { page: 'model', paint, busy: () => !!statusOf(id).downloading };
       paint();
       if (m.stage !== 'examples' && m.stageNote) root.append(mk('p', 'st-note', m.stageNote));   // v009: what is new for this model
-      // strengths and weaknesses: the reason for this page
-      root.append(mk('h3', 'st-sub', 'Strengths'));
-      if (m.strengthsNote) root.append(mk('p', 'st-note st-tight', m.strengthsNote));
-      const sl = mk('ul', 'st-list st-plus'); for (const t of m.strengths) sl.append(mk('li', null, t)); root.append(sl);
-      root.append(mk('h3', 'st-sub', 'Weaknesses'));
-      const wl = mk('ul', 'st-list st-minus'); for (const t of m.weaknesses) wl.append(mk('li', null, t)); root.append(wl);
+      // strengths and weaknesses: the reason for this page (1.1: where the model was never tested, its scores from elsewhere stay out)
+      if (here && here.skill === false) {
+        root.append(mk('h3', 'st-sub', 'Strengths and weaknesses'), mk('p', 'st-note', UNTESTED_SKILL));
+      } else {
+        root.append(mk('h3', 'st-sub', 'Strengths'));
+        if (m.strengthsNote) root.append(mk('p', 'st-note st-tight', m.strengthsNote));
+        const sl = mk('ul', 'st-list st-plus'); for (const t of m.strengths) sl.append(mk('li', null, t)); root.append(sl);
+        root.append(mk('h3', 'st-sub', 'Weaknesses'));
+        const wl = mk('ul', 'st-list st-minus'); for (const t of m.weaknesses) wl.append(mk('li', null, t)); root.append(wl);
+      }
       // the facts
       root.append(mk('h3', 'st-sub', 'Details'));
       const kv = mk('dl', 'st-kv');
@@ -218,7 +227,13 @@ export function buildSettings(body, hooks = {}, { doc = document, models = MODEL
         bar.append(barI); btns.hidden = true;
         const sw = mk('label', 'st-sw'), inp = mk('input'); inp.type = 'checkbox'; inp.setAttribute('role', 'switch');
         sw.append(mk('span', 'st-sw-t', 'Keep this county’s maps on this phone'), inp);
-        card.dataset.county = c.id; card.append(mk('b', 'st-cname', c.name), stEl, bar, sw, btns); root.append(card);
+        card.dataset.county = c.id; card.append(mk('b', 'st-cname', c.name));
+        if (c.note) card.append(mk('p', 'st-cnote', c.note));   // 1.1
+        card.append(stEl, bar, sw, btns);
+        if (typeof C.show === 'function') {   // 1.1: the county on the map (its home), from here
+          const go = btn('nc-btn ghost st-cgo', 'Show it on the map'); go.addEventListener('click', () => call(C.show, c.id)); card.append(go);
+        }
+        root.append(card);
         const x = { id: c.id, card, stEl, bar, barI, inp, btns, asking: false };
         inp.addEventListener('change', () => {
           if (inp.checked) { x.asking = false; call(C.set, c.id, true); paint(); return; }

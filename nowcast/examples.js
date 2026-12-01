@@ -86,12 +86,14 @@ export async function rainIndex(model, fetchFn = (...a) => fetch(...a)) {
   return ((await r.json()).examples || []).filter((e) => e.model === model && e.forecast !== false);
 }
 
-/** the sheet's list (view.js openSheet's body): a heading, a line, one row per storm, the fine print */
-export function fillExamplesSheet(b, model, list, onPick) {
+/** the sheet's list (view.js openSheet's body): a heading, a line, one row per storm, the fine print. away: 1.1, a line saying the storms
+ *  are far from the county on the map (all were recorded in Oregon's northeast; view.js gives it outside the Northwest) */
+export function fillExamplesSheet(b, model, list, onPick, away = '') {
   const m = modelById(model) || { name: model };
   b.append(mk('h2', 'nc-h', `${m.name} · example storms`));
   b.append(mk('p', null, list.length ? `What ${m.name} forecast on real storms near Wallowa County, next to what the radar saw: the next 90 minutes of rain, from the radar of that moment.`
     : `No recorded example storms for ${m.name} in this version.`));
+  if (away && list.length) b.append(mk('p', 'nc-flag bm-flag untested', away));
   for (const e of list) {
     const r = btn('nc-res bm-ex', null); r.append(mk('b', null, e.title || e.date), mk('span', 'footnote', [e.when, e.place ? `around ${e.place}` : ''].filter(Boolean).join(' · ')));
     r.onclick = () => onPick(e.id); b.append(r);
@@ -99,7 +101,7 @@ export function fillExamplesSheet(b, model, list, onPick) {
   if (list.length) b.append(mk('p', 'footnote', `Examples, not a measure of accuracy: none was chosen for how ${m.name} did. ${EXPERIMENTAL}.`));
 }
 
-/** the player. v018 examples (Josh: the app must not switch look for the example storms): no panel of its own - the view draws what ui()
+/** the player. v018 examples (the app keeps its look for the example storms): no panel of its own - the view draws what ui()
  *  describes in its own time bar and folding card (exampleui.js); the forecast or what happened on the map, the box framed in the room
  *  between the key and the card.
  *  createRainPlayer({ map, space: () => ({ w, h, top, bottom }), onChange, onExit, toast, fetchFn }) */

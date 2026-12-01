@@ -80,6 +80,11 @@ export const CREDITS = [
         text: 'NOAA open data (NOAA Open Data Dissemination).',
         links: []
       },
+      {   // 1.1: the static channels of BEAM's Southern California area (nowcast/beam/static/socal.f16): BEAM's own licence, like the pack's
+        name: 'Terrain and radar coverage for BEAM in Southern California: USGS 3DEP and NOAA NEXRAD',
+        text: 'BEAM model input data, under BEAM’s Apache License 2.0 like its Inland Northwest static channels. Derived from the U.S. Geological Survey’s 3D Elevation Program (3DEP) elevation (public domain) and the NEXRAD radars’ public site positions, antenna heights and scan angles from NOAA: the NWS Radar Operations Center, NCEI and NEXRAD Level II (NOAA open data). Modified for this app: worked into BEAM’s 3 km terrain and radar-coverage channels for its Southern California area. Not endorsed by USGS or NOAA.',
+        links: [['Apache License 2.0', 'licenses/Apache-2.0.txt']]
+      },
       {
         name: 'Rain, snow, sleet and freezing rain type: NOAA HRRR',
         text: 'NOAA open data (NOAA Open Data Dissemination).',

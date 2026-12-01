@@ -22,7 +22,7 @@ export function manifestPin(base) {
   return null;
 }
 
-/** Josh, v018: "only check for model updates if the app has changed" - a model list kept on the phone whose bytes match this version's
+/** v018: check for model updates only when the app has changed - a model list kept on the phone whose bytes match this version's
  *  pin is exactly what the server holds (a pinned list cannot change), so it is used without asking; a new version of the app brings new
  *  pins and the list is asked for once. -> the list, or null (no pin, a pin it does not match, or bytes that are not a list) */
 export async function pinnedCopy(base, bytes, pin = manifestPin(base)) {

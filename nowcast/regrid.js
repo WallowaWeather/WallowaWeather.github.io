@@ -1,6 +1,6 @@
 // nowcast/regrid.js - a model's box from an MRMS frame: a square of n x n points `km` apart on a local projection centred on the
 // place (the place sits in the middle of the box), bilinear from MRMS's 0.01 degree grid. The arithmetic is the reference tool's
-// (mrms_fetch.py) step for step in float64, so the same file gives the same float32 values and the same model inputs.
+// step for step in float64, so the same file gives the same float32 values and the same model inputs.
 // Pure: no DOM, no network.
 
 export const R_EARTH = 6371.0;   // km

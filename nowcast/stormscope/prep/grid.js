@@ -1,4 +1,4 @@
-// prep_js/grid.js - the static StormScope grid pack (export_static.py + build_fixes.mjs) -> typed arrays, and the model grid itself.
+// prep_js/grid.js - the static StormScope grid pack (its static fields and fix table) -> typed arrays, and the model grid itself.
 // Derived from NVIDIA Earth2Studio, earth2studio/models/px/stormscope.py (the model grid; the static fields come from the StormScope model package, NVIDIA Open Model License). Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES, Apache License 2.0 (licenses/Apache-2.0.txt); re-implemented in JavaScript and changed for this app.
 // Pure ES module (browser + Node 18+).
 //   const grid = await loadGrid(arrayBuffer, json)

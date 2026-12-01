@@ -83,7 +83,7 @@ export function summaryAt(res, lat, lon, now = Date.now()) {
   return s;
 }
 /** the outline of each box (lat / lon corners) for the map */
-/** the edge of the area a run forecasts (the map's dashed line: where the nowcast stops) - ONE ring around the whole area. Josh's v018
+/** the edge of the area a run forecasts (the map's dashed line: where the nowcast stops) - ONE ring around the whole area. The v018
  *  review (a phone screenshot): a wider-area run is 9 overlapping boxes, and drawing each box's edge put lines right through the place */
 export function outlines(res) {
   if (res.size && res.km) return [boxProjection(res.lat, res.lon, res.size, res.km).corners()];   // the run's own grid, as the map draws it

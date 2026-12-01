@@ -26,7 +26,8 @@
 //   f12m=L60/M80/H90/-      the rain nowcast (from radar 12 min old) for now / +30 / +60 / +90 min: rain category + chance of
 //                           rain, nearest 10 % (DGMR's runs; StormScope is one run: no %); "-" past its end. (DG f.. when DGMR runs under BEAM)
 //   BM f12m H2/5/1 L30!/..  BEAM's chance % of Hail, Lightning, cloudburst Rain, strong Cores for 0-30 / 30-60 / 60-90 min; "!" =
-//                           at BEAM's warning level; "BM out" = outside BEAM's area
+//                           at BEAM's warning level; "BM out" = outside BEAM's area; "BM untested f12m .." = BEAM where it was
+//                           never trained or tested (Southern California: EXPERIMENTAL; the full report says so in words)
 //   A:FL                    the app's own alert areas here (experimental): HA hail, TL lightning, FL heavy rain, IC ice, SN snow,
 //                           ST storm on the way, DS damaging storm
 //   NWS FLA,WIY             NWS alerts here (FLA flood watch, FLW flood warning, FLY flood advisory, FFW / FFA flash flood
@@ -37,11 +38,11 @@
 'use strict';
 import { pixelOf, summaryAt } from './run.js';
 import { pointStats } from './summary.js';
-import { chanceAt, HEAD_ORDER } from './beam_live.js';
+import { chanceAt, HEAD_ORDER, beamRegion } from './beam_live.js';
 import { HEADS } from './beam.js';
 import { inPolys } from './lands.js';
 import { rateOf } from './colors.js';
-import { modelById } from './models_info.js';
+import { modelById, untestedLine } from './models_info.js';
 import { X_MAX, xPostUrl, fbShareUrl, publicUrl, postBox, pictureView, publicPicture } from './post.js';   // v020: public posts
 export { X_MAX, xPostUrl, fbShareUrl };
 
@@ -142,10 +143,12 @@ export function runHere(run, lat, lon, t = Date.now()) {
   let text = ''; try { const s = summaryAt(run, lat, lon, t); text = s && s.kind !== 'outside' ? s.text : ''; } catch (e) { text = ''; }
   return Object.assign(base, { slots, text });
 }
-/** BEAM's newest run at a point: { t0, issue, ageMin, fresh, out, heads: { hail: { bins: [3], warned: [3] }, ... } } or null */
+/** BEAM's newest run at a point: { t0, issue, ageMin, fresh, out, region, trained, heads: { hail: { bins: [3], warned: [3] }, ... } } or
+ *  null. 1.1: region and trained (false: BEAM was never trained or tested there, and the report says so) */
 export function beamHere(frame, lat, lon, t = Date.now()) {
   if (!frame || !frame.issue) return null;
-  const base = { t0: frame.t0, issue: frame.issue, ageMin: Math.max(0, Math.round((t - frame.t0) / 60e3)), fresh: t < frame.issue + 90 * 60e3, recal: !!frame.recal };
+  const base = { t0: frame.t0, issue: frame.issue, ageMin: Math.max(0, Math.round((t - frame.t0) / 60e3)), fresh: t < frame.issue + 90 * 60e3, recal: !!frame.recal,
+    region: frame.region || 'inw', trained: frame.trained !== false };
   if (!base.fresh) return base;
   let c = null; try { c = frame.grid ? chanceAt(frame, lat, lon) : null; } catch (e) { c = null; }
   if (!c) return Object.assign(base, { out: true });
@@ -261,7 +264,8 @@ export function shortText(rep, max = SHORT_MAX) {
   parts.push(['app', app.join(' ')]);
   const b = rep.beam;
   if (b && (rep.model === 'beam' || (b.fresh && !b.out))) {
-    parts.push(['beam', !b.fresh ? 'BM old' : b.out ? 'BM out' : `BM f${b.ageMin}m ${HEAD_ORDER.filter((h) => b.heads[h]).map((h) => `${HEAD_CODE[h]}${b.heads[h].bins.map((v, k) => `${v}${b.heads[h].warned[k] ? '!' : ''}`).join('/')}`).join(' ')}`]);
+    const bm = b.trained === false ? 'BM untested' : 'BM';   // 1.1: BEAM was never tested there (EXPERIMENTAL), in plain words
+    parts.push(['beam', !b.fresh ? `${bm} old` : b.out ? `${bm} out` : `${bm} f${b.ageMin}m ${HEAD_ORDER.filter((h) => b.heads[h]).map((h) => `${HEAD_CODE[h]}${b.heads[h].bins.map((v, k) => `${v}${b.heads[h].warned[k] ? '!' : ''}`).join('/')}`).join(' ')}`]);
   } else if (rep.model === 'beam') parts.push(['beam', 'BM none']);
   if (rep.appAlerts && rep.appAlerts.length) parts.push(['alerts', `A:${rep.appAlerts.map((a) => a.code).join(',')}`]);
   const nw = rep.nws, codes = nw ? [...new Set(nw.events.map((e) => nwsCode(e.event)))].slice(0, 4) : [];
@@ -330,6 +334,7 @@ export function fullText(rep) {
       L.push(`- BEAM from the ${clock(b.t0)} radar (${b.ageMin} min before), chance for 0-30 / 30-60 / 60-90 min after ${clock(b.issue)}:`);
       for (const h of HEAD_ORDER) if (b.heads[h]) L.push(`    ${HEAD_WORDS[h]}: ${b.heads[h].bins.map((v) => `${v}%`).join(' / ')}${b.heads[h].warned.some(Boolean) ? ` (BEAM warning level in ${b.heads[h].warned.map((x, k) => (x ? ['0-30', '30-60', '60-90'][k] : '')).filter(Boolean).join(', ')} min)` : ''}${h === 'hail' && b.recal ? ' (recalibrated)' : ''}`);
     }
+    if (b.trained === false) L.push(`    ${untestedLine(beamRegion(b.region).name)}`);   // 1.1: never tested there
   } else if (w && rep.model === 'beam') L.push('- BEAM: no run yet');
   if (w) L.push(`- App alert areas here (experimental): ${rep.appAlerts.length ? rep.appAlerts.map((a) => a.label).join('; ') : 'none'}`);
   const nw = rep.nws;
@@ -353,7 +358,7 @@ export function fullText(rep) {
 
 // ------------------------------------------------------------------------------------------------ the tester's own past reports (this phone)
 // ------------------------------------------------------------------------------------------------ v019: public posts (X, Facebook)
-/** Josh, v019: "a share to X and share to Facebook hook for the field report ... sanitized for privacy". A public post carries what was
+/** v019: a field report shared to X and Facebook, cleaned for privacy. A public post carries what was
  *  seen, roughly where (the nearest town within 20 miles, else the county; NEVER coordinates), when, the person's note with anything that
  *  pins a place or a person taken out, the app's tag and that it is Experimental. Never: coordinates, GPS accuracy or height, the device,
  *  the app version, what the models said, the map picture, or the address the app is served from (only a public one given to it). */
@@ -379,7 +384,7 @@ export function socialText(rep, { url = '', max = X_MAX, countyOf = null } = {})
   const T = rep.town, w = rep.where;
   if (T && T.mi <= NEAR_MI) where = ` near ${T.name}${T.st ? `, ${T.st}` : ''}`;
   else if (w && typeof countyOf === 'function') { let c = ''; try { c = String(countyOf(w.lat, w.lon) || ''); } catch (e) { c = ''; } if (c) where = ` in ${c}`; }
-  // v020 (Josh: warnings shared too): an NWS warning in force at the place (its outline holds it), first in the words after the time
+  // v020 (warnings shared too): an NWS warning in force at the place (its outline holds it), first in the words after the time
   const warns = ((rep.nws && rep.nws.events) || []).filter((e) => /warning/i.test(e.event)).slice(0, 2).map((e) => e.event);
   const head = `Field report: ${what}${where} · ${postTime(rep.t)}${warns.length ? ` · In force: ${warns.join(', ')} (NWS)` : ''}`;
   const tail = ` · #WallowaWeather · Experimental, not an official report${url ? ` ${url}` : ''}`;
@@ -495,6 +500,8 @@ export function fillReport(el, ctx = {}, { doc = document } = {}) {
   const picL = mk('label', 'nc-sw fr-sw'), picT = mk('span', 'nc-sw-t'), picI = mk('input'); picI.type = 'checkbox'; picI.checked = canFiles && canPic; picI.disabled = !canFiles || !canPic;
   picT.append(mk('b', null, 'Add a picture of the map'), mk('span', 'footnote', picI.disabled ? 'This phone can’t share a picture from here: the text goes on its own.' : 'The map as it is now, with a ring around the spot (to about 100 m; your GPS dot is left out). Goes with the full report.'));
   picL.append(picT, picI); root.append(picL);
+  // 1.1: the report carries BEAM's numbers for a spot where BEAM was never tested: the screen says so before anything is sent
+  const untestedP = mk('p', 'nc-flag bm-flag untested fr-untested'); untestedP.hidden = true; root.append(untestedP);
   // send
   const hint = mk('p', 'fr-hint', 'Pick what you see first.');
   const shareB = btn('nc-btn fr-main', 'Share report'), shortB = btn('nc-btn ghost fr-main', 'Short text for satellite');
@@ -572,6 +579,8 @@ export function fillReport(el, ctx = {}, { doc = document } = {}) {
     const ok = ready(); hint.hidden = ok; for (const b of [shareB, shortB, copyB, copyS, saveB]) b.disabled = !ok;
     const s = shortText(rep); shortP.textContent = s; shortN.textContent = `${s.length} of ${SHORT_MAX} characters, plain letters only: fits one text message, also by satellite.`;
     fullP.textContent = fullText(rep);
+    { const bx = rep.beam && rep.beam.trained === false ? rep.beam : null;   // 1.1
+      untestedP.hidden = !bx; untestedP.textContent = bx ? `This report includes BEAM’s chances for this spot. ${untestedLine(beamRegion(bx.region).name)}` : ''; }
     post.setEnabled(ok); if (moved) post.repicture();
     if (moved || !pic) preparePic(rep);
   }

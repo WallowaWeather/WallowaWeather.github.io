@@ -97,7 +97,7 @@ export function hoursAround(times, t, ahead = 0) {
   return i < 0 ? [] : times.slice(i, i + 1 + Math.max(0, ahead));
 }
 
-// v020 (Josh: "15 min resolution on HRRR forecast would be nice ... The 1 hour feels jerky"): the maps every 15 minutes. Precipitation is
+// v020 (15-minute steps: an hour a step felt jerky): the maps every 15 minutes. Precipitation is
 // read in true 15-minute steps from HRRR's sub-hourly file (wrfsubhFF: 4 steps an hour, "15 min fcst" ... "60 min fcst" counted from the
 // run; its 60-min step holds the hourly file's values - ecCodes, Nov-09-2026); the other maps keep their hourly data (the sub-hourly file
 // has no sea-level pressure and no humidity, and 15-minute wind / temperature would be ~4x the data) and are blended between the hours.

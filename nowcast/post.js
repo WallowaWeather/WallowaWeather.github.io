@@ -1,5 +1,5 @@
-// nowcast/post.js - Wallowa Weather v020: public posts (Josh, Nov-09-2026: "Share picture of the map in social media posts without GPS or
-// location. In the event there are warnings those need to be able to be shared as well."). One post box for a field report, an NWS warning
+// nowcast/post.js - Wallowa Weather v020: public posts (a picture of the map in social media posts, without GPS or location; warnings
+// can be shared too). One post box for a field report, an NWS warning
 // and the app's own warnings (BEAM, StormScope): the exact words and the picture shown first, then
 //   Share words + picture  the phone's share sheet (X, Facebook, Messages, ...); the words are copied too, for apps that drop them
 //   Post to X              X's post link carrying the words (a link can't carry a picture)
@@ -39,10 +39,12 @@ export function nwsWords(a) {
   return fit(head, a.area ? ` · ${a.area}` : '', ' · from the National Weather Service · #WallowaWeather');
 }
 /** the app's own warning (BEAM, StormScope) in public words: what and where its area is - never the person's own place ("here"), never
- *  coordinates - and that it is experimental, not an official warning */
-export function appWarningWords({ label = '', what = '', where = '' } = {}) {
+ *  coordinates - and that it is experimental, not an official warning. 1.1: untested = the line of a model shown where it was never
+ *  tested (models_info.js untestedLine: BEAM in Southern California); it goes in whole, the middle is shortened to fit */
+export function appWarningWords({ label = '', what = '', where = '', untested = '' } = {}) {
   const clean = (t) => String(t || '').replace(/\s*Here:[^.]*\.?/g, '').replace(/[-+]?\b\d{1,3}\.\d{2,}\b/g, '').replace(/\s{2,}/g, ' ').trim();
-  return fit(label, [clean(what), clean(where)].filter(Boolean).map((t) => ` · ${t}`).join(''), ' · Experimental, not an official warning · #WallowaWeather');
+  const tail = untested ? ` · ${String(untested).replace(/\.$/, '')} · Not an official warning · #WallowaWeather` : ' · Experimental, not an official warning · #WallowaWeather';
+  return fit(label, [clean(what), clean(where)].filter(Boolean).map((t) => ` · ${t}`).join(''), tail);
 }
 
 /** a map picture for a public post (shot = map.snapshotAt()): the map with a caption under it - no ring, no mark of any place -> a PNG

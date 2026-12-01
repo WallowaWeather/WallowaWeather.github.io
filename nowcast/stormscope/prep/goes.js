@@ -1,6 +1,6 @@
 // prep_js/goes.js - GOES-East ABI L2 MCMIPC (CONUS) for StormScope's 6 condition times, mirroring earth2studio/data/goes.py with
 // Derived from NVIDIA Earth2Studio, earth2studio/data/goes.py. Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES, Apache License 2.0 (licenses/Apache-2.0.txt); re-implemented in JavaScript and changed for this app.
-// GOES(satellite, scan_mode="C") as prep_case.py builds it (goes19 for t0 >= 2025-04-07, goes16 before):
+// GOES(satellite, scan_mode="C") as the Python reference builds it (goes19 for t0 >= 2025-04-07, goes16 before):
 //   - file: list the hour directory of each time, keep OR_ABI-L2-MCMIPC objects, take the scan start (s... stamp, tenths dropped)
 //     nearest to the time (first one on a tie), like GOES._get_s3_path
 //   - values: CMI_Cxx as xarray decodes them (_Unsigned -> uint16, _FillValue -> NaN, float32 x * scale_factor + add_offset)

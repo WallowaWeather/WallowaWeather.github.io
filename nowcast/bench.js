@@ -1,4 +1,4 @@
-// nowcast/bench.js - Wallowa Weather's BENCH TEST (Josh, Nov-08-2026: "I need a bench test button in settings"): Settings › Bench test.
+// nowcast/bench.js - Wallowa Weather's BENCH TEST: Settings › Bench test.
 // One button runs a short check of how well THIS phone runs the app: the graphics chip (WebGPU: the adapter, its features and the
 // limits the three models need), 16-bit shaders and the f16 rounding StormScope chose here, the app's storage (kept or not, room
 // left), then each model already on this phone (BEAM, DGMR, StormScope): its load, a first (cold) run and a second (warm) run on a
@@ -10,7 +10,7 @@
 // The runs go through the app's one queue (nowcast_app.js benchStep: a 'bench' job per model), so a bench never runs beside a forecast
 // and the other models let go of the graphics chip first, as for any forecast. view.js loads this file the first time the page opens.
 //   fillBench(el, { version, installed(), models: { beam|dgmr|stormscope: settings hook }, step(model, fn, { signal }), toast, diag })
-//   runBench(env, { only, signal, onUpdate }) -> result;  benchText(result) -> the card as plain text (pure: tests/bench_test.mjs)
+//   runBench(env, { only, signal, onUpdate }) -> result;  benchText(result) -> the card as plain text (pure)
 //
 // HOW A ROW IS JUDGED (from the app's own clocks; no phone's measurements are used or kept here):
 //   a model's "forecast" = its load + its first run + the rest of one forecast's runs at the warm speed (what a person waits for from a
@@ -334,7 +334,7 @@ export function modelState(hook) {
 /**
  * env: { gpu (navigator.gpu), storage (navigator.storage), ua, uaData, version, installed(), models: { id: hook }, step(model, fn, { signal }),
  *        hidden(), inputs (tests: { id: () => input }) }
- * o: { only: [row ids] (tests, desk runs), signal (Stop), onUpdate(result) }
+ * o: { only: [row ids] (tests), signal (Stop), onUpdate(result) }
  * -> { t, version, device, rows: [{ id, name, verdict, why?, lines }], ms, done, stopped }
  */
 export async function runBench(env, o = {}) {

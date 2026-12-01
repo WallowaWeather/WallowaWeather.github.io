@@ -236,7 +236,7 @@ export class StormScope {
   }
 }
 
-/** THE window rule (twin of phone_pack.py window_update): shift the MRMS/GLM obs, insert the new prediction, this step's cos-zenith */
+/** THE window rule (twin of the Python reference's window_update): shift the MRMS/GLM obs, insert the new prediction, this step's cos-zenith */
 export function windowUpdate(cond, out, valid, cz0, cz1, mean, std, HW) {
   const c = new Float32Array(cond);
   for (let lt = 0; lt < 5; lt++) {

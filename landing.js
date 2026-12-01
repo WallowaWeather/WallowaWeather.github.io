@@ -1,8 +1,8 @@
-// landing.js - Wallowa Weather's first run (Josh, Nov-08-2026: "we need a landing page ... whereas it instructs Safari and chrome users
-// how to add to Home Screen or install"; "a small bar at the bottom with copy right noting Joshua Hughes"). In a browser tab (not
+// landing.js - Wallowa Weather's first run (a landing page with the steps to add the app to the Home Screen or install it, in Safari
+// and Chrome, and a small copyright bar at the bottom). In a browser tab (not
 // installed) the first screen is this page, once: the app's name, what it is, the install steps for this browser (install.js works out
 // which), a quiet "Continue in the browser". The map waits behind it: nothing is fetched for the map until then. Also here: which
-// first-run screen comes when (startScreen, offerBubble: plain functions, tests/landing_test.mjs) and the copyright bar under the map.
+// first-run screen comes when (startScreen, offerBubble: plain functions) and the copyright bar under the map.
 // Styles: landing.css (ld-, ww-foot). The download-all bubble is dlall.js.
 'use strict';
 import { deviceOf, forecastHere, stepsFor } from './install.js';

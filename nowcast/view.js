@@ -34,8 +34,8 @@ import { createClouds, shownWords, CLOUD_CREDIT, SAT_CREDIT } from './clouds.js'
 import { postBox, ringsView, nwsWords, appWarningWords, publicPicture } from './post.js';   // v020: warnings shared as public posts
 import { createBeamPlayer, HEADS } from './beam.js';   // v008: BEAM's example storms; v009: the same look live
 import { createRainPlayer, fillExamplesSheet } from './examples.js';   // v012: DGMR / StormScope example storms
-import { BIN_WORDS, HEAD_ORDER, LIST_HEADS, chanceAt, liveZones, unionBins, flagWords, liveGrid } from './beam_live.js';   // v009: BEAM live on this phone
-import { MODELS } from './models_info.js';   // v008: the three models (what each does, strengths, weaknesses)
+import { BIN_WORDS, HEAD_ORDER, LIST_HEADS, chanceAt, liveZones, unionBins, flagWords, liveGrid, beamRegion } from './beam_live.js';   // v009: BEAM live on this phone; 1.1: its regions
+import { MODELS, UNTESTED_TAG, untestedLine } from './models_info.js';   // v008: the three models (what each does, strengths, weaknesses); 1.1: BEAM untested
 import { createModelPicker } from './modelpick.js';   // v008: the model chip above the card
 import { createGearButton, buildSettings } from './settings.js';   // v008: Settings under a gear, apart from Layers
 import { createFreshness } from './cadence.js';   // Nov-08: "Keep forecasts fresh" (Off / 10 / 30 / Wi-Fi 10, cellular 30), BEAM + the rain under it
@@ -94,7 +94,17 @@ export function createNowcastView(app) {
   // v009: BEAM live: the newest run's maps (beam_live.js liveFrame) and its flags, the hazard shown, keep it fresh, the run going
   const B = app.beam || null;
   const BL = { frame: null, info: null, head: own(HEADS, lsGet().beamHead) ? lsGet().beamHead : presetHazards(S.preset || 'general')[0], run: null, err: null,
-    timer: 0, seq: 0, tries: 0, next: null, manual: false, zkey: '', zones: [], rainDue: false };
+    timer: 0, seq: 0, tries: 0, next: null, manual: false, zkey: '', zones: [], rainDue: false,
+    region: 'inw', by: {} };   // 1.1: the region BL.frame / BL.info are for (the active county's), and each region's newest run
+  // 1.1: BEAM's region follows the active county (counties.js beamRegion): the Inland Northwest it was trained on, or Southern California,
+  // where it was never trained or tested - there it says EXPERIMENTAL wherever it shows, and its blind-test scores stay out.
+  // beamReady: the view is built (a county set before that only notes its region)
+  let beamReady = false;
+  const regionOfCounty = (c) => (c && c.beamRegion) || 'inw';
+  /** BEAM untested where the map is: null, or { tag, line, skill: false, region } */
+  function beamUntested() { const r = beamRegion(BL.region); return r.trained ? null : { tag: UNTESTED_TAG, line: untestedLine(r.name), skill: false, region: r }; }
+  /** the tail of BEAM's short lines (the card's note, the time bar's tag) */
+  const xpWords = () => (beamUntested() ? ' · EXPERIMENTAL, not tested here' : ' · Experimental');
   // Nov-08: how often BEAM refreshes by itself (the old beamAuto switch migrates: on = every 10 min); onFresh is below with scheduleBeam
   const fresh = createFreshness({ get: lsGet, set: lsSet, onChange: (why) => onFresh(why) });
   const LUT = codeLut(), CLUT = chanceLut(), TLUT = typeLut();   // TLUT: PILOT, StormScope frames with what falls
@@ -138,6 +148,7 @@ export function createNowcastView(app) {
   // v008: the model picker, bottom-left just above the card; the sheet (z 3) covers it
   const picker = createModelPicker({ models: MODELS, current: lsGet().model || app.defaultModel || 'dgmr',
     statusOf: (id) => (app.settings && app.settings.models[id] ? app.settings.models[id].status() : {}),
+    noteOf: (id) => (id === 'beam' ? beamUntested() : null),   // 1.1: BEAM's chip says EXPERIMENTAL where it was never tested
     onPick: (id) => { pickModel(id); }, onAbout: (id) => openSettings('model:' + id) });
   const mpDock = mk('div', 'mp-dock'); mpDock.append(picker.el);
   root.append(canvas, top, left, right, mpDock, fab, card, TB.el, sheet);
@@ -168,6 +179,7 @@ export function createNowcastView(app) {
       onLot: (l) => { if (l.lat != null) map.center(l.lat, l.lon, Math.max(map.state.z, 16)); }, onGauges: () => syncDrainList() });
     ({ parcels, drains, gauges: gaugesL, fires: firesL, fwx, lands, lots: lotCounter, affected } = CL);
     if (affected) { right.insertBefore(affected.button, dlist.button); root.append(affected.panel); }   // v008: under Locate; the panel slides in from the right (1.0.3: the drainages' button under it)
+    { const r = regionOfCounty(c); if (r !== BL.region) { if (beamReady) beamRegionTo(r); else { BL.region = r; picker.refresh(); } } }   // 1.1: BEAM's region follows
   }
   if (CTY) pointAt(activeCounty());
   /** v014: the place (or my location) is in another county: its layers replace the last one's -> true if it changed */
@@ -218,10 +230,10 @@ export function createNowcastView(app) {
     planOf: async (c) => {   // the county's tiles, with topo close-ups of its wilderness (its public land file)
       const L = landsFor(c);
       const wild = L ? (await L.load()).filter((a) => a.kind === 'wild').flatMap((a) => a.polys) : [];
-      return countyPlan({ bbox: c.bbox, home: c.home, wild });
+      return countyPlan({ bbox: c.bbox, home: c.home, wild, kb: c.tileKb });   // 1.1: a county's own tile sizes, where measured
     },
     onChange: (id) => { if (sheetOffline && county && id === county.id) sheetOffline.textContent = offlineLine(); if (settingsCtl) settingsCtl.refresh(); } }) : null;
-  // v019 (Josh, Nov-09-2026: "County map download should be lumped with model downloads"): a new phone saves Wallowa's map only when the
+  // v019 (the county map downloads with the models): a new phone saves Wallowa's map only when the
   // person chooses it (its switch, or Download all). A phone that keeps it keeps it: its saved switch, else the saved map v007-v018 made
   // by themselves - looked for before any sync, since a sync deletes the map of a county not kept
   keptAsking = !!maps && !(lsGet().layers && typeof lsGet().layers.offline === 'boolean');
@@ -259,14 +271,17 @@ export function createNowcastView(app) {
       if (signal) signal.addEventListener('abort', () => { maps.pause(id); lsSet({ mapPaused: true }); res(); }, { once: true });
     });
   }
-  /** v014: Settings › Counties: each county, its saved map's state, its switch */
+  /** v014: Settings › Counties: each county, its saved map's state, its switch; 1.1: "Show it on the map" (its home), and a note where
+   *  BEAM runs untested */
   const countyHooks = () => (!maps ? null : {
     list: () => CTY.map((c) => {
-      const kept = keptOf(c.id), st = maps.status(c.id);
+      const kept = keptOf(c.id), st = maps.status(c.id), r = beamRegion(regionOfCounty(c));
       return { id: c.id, name: c.name, short: c.short, kept, done: !!(st && st.done), savedMb: maps.savedMb(c.id),
         line: kept ? savedLine(st, true) : `Not on this phone. Keeping it saves about ${maps.estimateMb(c.id)} MB.`,
-        frac: st && st.running && !st.paused && st.total ? (st.have + st.missing) / st.total : null };
+        frac: st && st.running && !st.paused && st.total ? (st.have + st.missing) / st.total : null,
+        note: r.trained ? '' : `BEAM ${untestedLine(r.name).replace(/^EXPERIMENTAL: /, 'is EXPERIMENTAL here: ')}` };
     }),
+    show: (id) => { const c = CTY.find((x) => x.id === id); if (!c) return; closeSheet(); setPlace({ lat: c.home.lat, lon: c.home.lon, label: c.home.label }, 9); },
     set: (id, v) => setKept(id, v), busy: () => maps.busy() });
   /** v007: how far (screen px) a point is from my location's dot at zoom z */
   const pxFromMe = (f, lat, lon, z) => {
@@ -393,14 +408,18 @@ export function createNowcastView(app) {
     const what = `Inside this line BEAM’s chance of ${headWord(head)} reached its warning level${recal ? '' : ` (${pct(H.warn)})`} for ${BIN_WORDS[k]}, until about ${clock(to)}.`;
     const here = c ? `Here: ${pct(c[head].bins[k])} chance${recal ? ' (the chance hail really came, from BEAM’s blind tests)' : ''}.` : '';
     const where = `The area’s middle is ${fromTown(ctr[1], ctr[0])}; BEAM ran on the ${clock(frame.t0)} radar.`;
+    const u = frame.trained === false ? beamUntested() || { line: untestedLine(beamRegion(frame.region).name) } : null;   // 1.1
     openSheet((b) => {
-      b.append(mk('p', 'nc-sub', 'BEAM warning · experimental, not from the NWS'));
+      b.append(mk('p', 'nc-sub', u ? 'BEAM warning · EXPERIMENTAL, not from the NWS' : 'BEAM warning · experimental, not from the NWS'));
+      if (u) b.append(mk('p', 'nc-flag bm-flag untested', u.line));
       const h = mk('h2', 'nc-h nc-alert-h', label); h.style.setProperty('--wc', H.edge); b.append(h);
       for (const t of [what, here, where]) if (t) b.append(mk('p', null, t));
       const lots = mk('p', null, 'Counting the properties in this area…'); let lotsTxt = '';
       if (lotCounter) { b.append(lots); lotCounter.count(area.ring).then((r) => { lotsTxt = lotsText(r); lots.textContent = lotsTxt; }); }
-      b.append(warnPost({ words: () => appWarningWords({ label, what, where }), rings: [area.ring], title: `${label} · until about ${clock(to)}`, sub: 'BEAM, Wallowa Weather · Experimental, not an official warning', name: 'beam-warning' }));
-      b.append(mk('p', 'footnote', `BEAM, made for this app, worked this out on this phone. ${OFFICIAL}`));
+      b.append(warnPost({ words: () => appWarningWords({ label, what, where, untested: u ? u.line : '' }), rings: [area.ring], title: `${label} · until about ${clock(to)}`,
+        // the picture can travel without its words: its caption names where BEAM was not tested
+        sub: u ? `BEAM, Wallowa Weather · EXPERIMENTAL, not tested in ${beamRegion(frame.region).name} · not an official warning` : 'BEAM, Wallowa Weather · Experimental, not an official warning', name: 'beam-warning' }));
+      b.append(mk('p', 'footnote', `BEAM, made for this app, worked this out on this phone.${u ? ` ${u.line}` : ''} ${OFFICIAL}`));
     });
   }
   /** v006: the text block for app alerts: what it is, what it means, where and when, how many properties are in its zone, Share */
@@ -446,7 +465,7 @@ export function createNowcastView(app) {
     } });
   // v012: DGMR / StormScope recorded example storms (examples.js); v018 examples: on the live map's own time bar and card, like BEAM's
   const rainEx = createRainPlayer({ map, root, toast: app.toast, space: () => exSpace(), onChange: () => exChanged(), onExit: () => exampleOff() });
-  // v018 examples (Josh: the app must not switch look when people look at the example storms): the example's chips, switches, dots,
+  // v018 examples (the app keeps its look when people look at the example storms): the example's chips, switches, dots,
   // credits and fine print in the folding card (exampleui.js), its frames on the time bar; the top key explains its colours
   const exBody = createExampleBody({ onChip: (id) => { const P = exPlayer(); if (P) P.set(id); }, onSwitch: (id, on) => { const P = exPlayer(); if (P) P.set(id, on); } });
   const exPlayer = () => (S.example === 'beam' ? beam : S.example === 'rain' ? rainEx : null);
@@ -495,10 +514,12 @@ export function createNowcastView(app) {
   }
   /** an example's player opened: when it could not load (nothing open), today's map comes back at once */
   const exampleOpened = (pr, player) => Promise.resolve(pr).then((r) => { if (!player.active) exampleOff(); return r; }, (e) => { exampleOff(); throw e; });
+  /** 1.1: the example storms are all from Oregon's northeast: shown outside the Northwest (a county on another BEAM region), they say so */
+  const examplesAway = () => { const r = beamRegion(regionOfCounty(county)); return r.id === 'inw' ? '' : `These storms were recorded in the Inland Northwest, around Wallowa County, Oregon, not in ${r.name}. Opening one moves the map there.`; };
   async function openModelExamples(model = S.model) {   // "See example storms": the examples of the model picked
     if (model === 'beam') return openBeamExamples();
     let list = []; try { list = await rainEx.index(model); } catch (e) { app.toast('The example storms could not be loaded.'); return; }
-    openSheet((b) => fillExamplesSheet(b, model, list, (id) => { exampleOn('rain'); exampleOpened(rainEx.open(id), rainEx); }), 'beam');
+    openSheet((b) => fillExamplesSheet(b, model, list, (id) => { exampleOn('rain'); exampleOpened(rainEx.open(id), rainEx); }, examplesAway()), 'beam');
   }
   const rainExBtn = () => { const e = btn('nc-btn ghost', 'See example storms'); e.onclick = () => openModelExamples(S.model); return e; };
   async function openBeamExamples() {
@@ -507,6 +528,7 @@ export function createNowcastView(app) {
       b.append(mk('h2', 'nc-h', 'BEAM · example storms'));
       b.append(mk('p', null, B ? 'What BEAM showed on real storms near Wallowa County: its chance of lightning, hail, cloudbursts and strong cores, and each storm’s cone - where its lightning was headed in the next 30, 60 and 90 minutes. (Live runs have no cones yet: a cone needs each storm tracked from run to run.)'
         : 'BEAM will run on this phone; until then, see what it showed on real storms near Wallowa County: its chance of lightning, hail, cloudbursts and strong cores, and each storm’s cone - where its lightning was headed in the next 30, 60 and 90 minutes.'));
+      { const away = examplesAway(); if (away) b.append(mk('p', 'nc-flag bm-flag untested', away)); }   // 1.1
       for (const e of list) { const r = btn('nc-res bm-ex', null); r.append(mk('b', null, e.title || e.date), mk('span', 'footnote', [e.when, e.motion].filter(Boolean).join(' · '))); r.onclick = () => { exampleOn('beam'); exampleOpened(beam.open(e.id, { head: presetHazards(S.preset || 'general')[0] }), beam); }; b.append(r); }
       b.append(mk('p', 'footnote', 'Examples, not a measure of accuracy: the Wallowa hailstorm for what happened on the ground, the others because the cone verified. Experimental, not a National Weather Service warning.'));   // v012: Bear Creek joined
     }, 'beam');
@@ -563,7 +585,7 @@ export function createNowcastView(app) {
     if (rainEx.active) { const u = rainEx.ui(); return u && u.chance ? chanceSpec(1, u.model) : null; }   // v018 examples: its chance view's key
     if (beam.active) { const h = beam.layers.state.head; return HEADS[h] ? beamSpec(h, { recal: false }) : null; }
     if (!S.layers.nowcast) return null;
-    if (S.model === 'beam') return B ? beamSpec(BL.head, { recal: !!(BL.frame && BL.frame.recal) }) : null;
+    if (S.model === 'beam') { const u = beamUntested(); return B ? beamSpec(BL.head, { recal: !!(BL.frame && BL.frame.recal), untested: u ? u.line : '' }) : null; }   // 1.1: the key says EXPERIMENTAL where untested
     if (S.mode !== 'chance') return null;
     return chanceSpec(S.thr, (MODELS.find((x) => x.id === S.model) || {}).name || 'Nowcast');
   }
@@ -737,7 +759,8 @@ export function createNowcastView(app) {
   function beamLayerOn(k) {
     const f = BL.frame; if (!f || beam.active) return;
     beam.layers.setLive(f.grid, { vals: f.raw[BL.head][k], show: f.show[BL.head][k], head: BL.head });
-    canvas.setAttribute('aria-label', `Map: BEAM, chance of ${headWord(BL.head)}, ${BIN_WORDS[k]}`);
+    const u = beamUntested();   // 1.1: screen readers hear it too
+    canvas.setAttribute('aria-label', `Map: BEAM, chance of ${headWord(BL.head)}, ${BIN_WORDS[k]}${u ? `. ${u.line}` : ''}`);
   }
   function beamLayerOff() { if (!beam.active && beam.layers.live) beam.layers.clear(); canvas.setAttribute('aria-label', 'Rain map'); }
   /** what BEAM says at a place, in one sentence */
@@ -788,13 +811,50 @@ export function createNowcastView(app) {
       };
     });
   }
-  function beamSave(f) { if (typeof indexedDB === 'undefined') return; beamIdb('readwrite', (st) => st.put(Object.assign({}, f, { grid: null }), 'last')).catch((e) => app.diag('beam: keep run', { message: String((e && e.message) || e).slice(0, 80) })); }
+  // 1.1: one record per region ('last:<region>'). 1.0.3 kept its one run under 'last' (about 3.6 MB): on the first open of 1.1 it is
+  // moved to 'last:inw' when it is still within its 90 minutes and no newer one is there, and deleted either way (beamLegacy)
+  const beamKey = (r) => 'last:' + (r || 'inw');
+  function beamSave(f) { if (typeof indexedDB === 'undefined') return; beamIdb('readwrite', (st) => st.put(Object.assign({}, f, { grid: null }), beamKey(f.region))).catch((e) => app.diag('beam: keep run', { message: String((e && e.message) || e).slice(0, 80) })); }
+  let legacyP = null;
+  function beamLegacy() {
+    if (legacyP) return legacyP;
+    legacyP = (async () => {
+      if (typeof indexedDB === 'undefined') return;
+      try {
+        const old = await beamIdb('readonly', (st) => st.get('last'));
+        if (!old) return;
+        const cur = await beamIdb('readonly', (st) => st.get('last:inw'));
+        const keep = old.raw && (old.region || 'inw') === 'inw' && Date.now() < old.issue + 90 * 60e3 && !(cur && cur.t0 >= old.t0);
+        await beamIdb('readwrite', (st) => { if (keep) st.put(Object.assign({}, old, { grid: null, region: 'inw' }), 'last:inw'); st.delete('last'); return null; });
+        app.diag('beam: 1.0.3 run record removed', { kept: !!keep });
+      } catch (e) { /* this phone's storage: left as it is */ }
+    })();
+    return legacyP;
+  }
   async function beamRestore() {
     if (!B || typeof indexedDB === 'undefined') return;
-    let f = null; try { f = await beamIdb('readonly', (st) => st.get('last')); } catch (e) { return; }
-    if (!f || !f.raw || Date.now() >= f.issue + 90 * 60e3 || (BL.frame && BL.frame.t0 >= f.t0)) return;
-    f.grid = liveGrid(); BL.frame = f; BL.info = f.info || null; BL.zkey = '';
+    await beamLegacy();
+    const reg = BL.region;
+    let f = null;
+    try { f = await beamIdb('readonly', (st) => st.get(beamKey(reg))); } catch (e) { return; }
+    if (reg !== BL.region) return;   // the county changed meanwhile
+    if (!f || !f.raw || (f.region || 'inw') !== reg || Date.now() >= f.issue + 90 * 60e3 || (BL.frame && BL.frame.t0 >= f.t0)) return;
+    f.region = reg; f.grid = liveGrid(reg); BL.frame = f; BL.info = f.info || null; BL.zkey = '';
     buildItems(); beamDrains(); if (S.open) { renderTl(); render(); }
+  }
+  /** 1.1: the active county's BEAM region changed (the Inland Northwest -> Southern California, or back): the shown run is that region's own
+   *  (from this session or the phone's copy), a run for the other region stops, and the next one is for this region */
+  function beamRegionTo(r) {
+    if (r === BL.region) return;
+    if (BL.frame || BL.info) BL.by[BL.region] = { frame: BL.frame, info: BL.info };
+    if (BL.run && B && B.cancel) B.cancel();
+    BL.region = r; const had = BL.by[r] || {};
+    BL.frame = had.frame || null; BL.info = had.info || null; BL.err = null; BL.tries = 0; BL.zkey = ''; beamEmptyMemo.clear();
+    clearTimeout(BL.timer); BL.timer = 0; BL.next = null; BL.seq++;
+    picker.refresh();
+    if (S.model === 'beam') { beamLayerOff(); if (S.open) beamRestore(); }
+    buildItems(); beamDrains();
+    if (S.open) { if (S.items[S.idx]) show(S.idx); else renderTl(); if (S.model === 'beam') scheduleBeam(); }
   }
   /** the live warning areas for the property list: hail and strong cores (LIST_HEADS), any of the three half-hours, whichever hazard is shown */
   function beamLiveZones() {
@@ -814,6 +874,8 @@ export function createNowcastView(app) {
   }
   /** a BEAM run came back (beam_live.js 'result'): its maps replace the last ones; a run still waiting for inputs keeps them */
   function onBeamResult({ frame, info }) {
+    const reg = (frame && frame.region) || (info && info.region) || 'inw';
+    if (reg !== BL.region) { if (frame) { BL.by[reg] = { frame, info }; beamSave(frame); } return; }   // 1.1: a run for a county no longer shown
     BL.info = info;
     if (frame) {
       BL.frame = frame; BL.tries = 0; BL.err = null; BL.zkey = ''; beamSave(frame);   // v011: kept for a reopened app
@@ -829,11 +891,16 @@ export function createNowcastView(app) {
   if (B) B.model().on('result', onBeamResult);
   /** 1.0.3: BEAM can't run on this phone (WebGPU without a graphics adapter): app.beam.cap(), null until asked */
   const beamCant = () => { const c = B && B.cap ? B.cap() : null; return c && !c.supported ? c : null; };
-  /** one BEAM run through the queue (manual: the button; else the 10-minute refresh or a retry for inputs not posted yet) */
+  /** 1.1: the region's static channels (its terrain and radar coverage) are not delivered yet: BEAM does not run there */
+  const beamNotHere = () => beamRegion(BL.region).placeholder;
+  const NOT_HERE = 'BEAM isn’t ready for this county yet: its maps of the ground and of the radars’ view here are still to come.';
+  /** one BEAM run through the queue (manual: the button; else the 10-minute refresh or a retry for inputs not posted yet); 1.1: for the
+   *  active county's region */
   async function beamRun(manual = false) {
     if (!B || BL.run || S.model !== 'beam' || !S.open || beamCant()) return;
     if (!B.ready()) { if (manual) offerBeamDownload(); return; }
-    const m = B.model(), t0 = await m.newestT0();
+    if (beamNotHere()) { BL.err = NOT_HERE; if (S.open) render(); return; }   // 1.1
+    const reg = BL.region, m = B.model(), t0 = await m.newestT0();
     const have = BL.frame && BL.frame.t0 >= t0 && !(BL.info && BL.info.pending) && !BL.err;
     if (have) {
       if (manual && rainUnderBeamNeeded()) { rainUnderBeam(); return; }   // v011: BEAM is current; the rain under it was not run yet
@@ -844,13 +911,16 @@ export function createNowcastView(app) {
     clearTimeout(BL.timer); BL.timer = 0; BL.next = null; BL.manual = manual;
     BL.run = { frac: 0, text: 'Waiting its turn…' }; BL.err = null; render();
     let ok = false;
-    try { await B.run((pr) => { BL.run = { frac: pr.frac || 0, text: pr.text || 'BEAM…' }; if (S.open) render(); }); ok = true; }
+    try { await B.run((pr) => { BL.run = { frac: pr.frac || 0, text: pr.text || 'BEAM…' }; if (S.open) render(); }, { region: reg }); ok = true; }   // 1.1: the active county's region
     catch (e) {
       const code = e && e.code;
-      BL.err = code === 'ABORTED' || (e && e.name === 'AbortError') ? null : code === 'NOT_DOWNLOADED' ? 'Download BEAM first (Settings › BEAM).'
-        : code === 'OUT_OF_MEMORY' || code === 'GPU_LOST' ? 'The graphics chip ran out of memory for BEAM. Close other apps and try again.' : `BEAM stopped: ${String((e && e.message) || e).slice(0, 120)}`;
+      const err = code === 'ABORTED' || (e && e.name === 'AbortError') ? null : code === 'NOT_DOWNLOADED' ? 'Download BEAM first (Settings › BEAM).'
+        : code === 'OUT_OF_MEMORY' || code === 'GPU_LOST' ? 'The graphics chip ran out of memory for BEAM. Close other apps and try again.'
+          : code === 'PLACEHOLDER_STATIC' ? NOT_HERE : /^STATIC_/.test(code || '') ? 'BEAM’s map of the ground here could not be read. Try again in a while.'
+            : `BEAM stopped: ${String((e && e.message) || e).slice(0, 120)}`;
+      if (reg === BL.region) BL.err = err;   // 1.1: a run for a county no longer shown says nothing here
     } finally { BL.run = null; BL.manual = false; if (S.open) render(); scheduleBeam(); }
-    if (ok) rainAfterBeam(manual);   // v011: then the rain nowcast for under it (Nov-08: an automatic run's waits for the screen and a signal)
+    if (ok && reg === BL.region) rainAfterBeam(manual);   // v011: then the rain nowcast for under it (Nov-08: an automatic run's waits for the screen and a signal)
   }
   /** v011: is a rain nowcast (DGMR) for under BEAM wanted: the rain model on this phone, a place in the county, and no rain run here as new
    *  as BEAM's radar */
@@ -884,7 +954,7 @@ export function createNowcastView(app) {
    *  while hidden, offline, or a run is going (its end asks again) */
   async function scheduleBeam() {
     clearTimeout(BL.timer); BL.timer = 0; BL.next = null; const my = ++BL.seq;
-    if (!B || !S.open || S.model !== 'beam' || !B.ready() || BL.run || hiddenNow() || fresh.offline() || beamCant()) return;   // 1.0.3: never retried where it can't run
+    if (!B || !S.open || S.model !== 'beam' || !B.ready() || BL.run || hiddenNow() || fresh.offline() || beamCant() || beamNotHere()) return;   // 1.0.3: never retried where it can't run; 1.1: nor where it isn't ready
     const m = B.model(); let at = null;
     if (BL.info && BL.info.pending && BL.info.retryAt && BL.tries < 3) { at = Date.parse(BL.info.retryAt) + 3e3; BL.tries++; }
     else if (fresh.everyMin()) {
@@ -934,9 +1004,11 @@ export function createNowcastView(app) {
   /** the card while BEAM is picked: what it says here, its flags, the hazard, Run BEAM now, the 10-minute refresh, the example storms */
   function renderBeam(p, seeAbove) {
     const ex = btn('nc-btn ghost', 'See example storms'); ex.onclick = () => openBeamExamples();
-    noteEl.textContent = 'BEAM · lightning, hail, cloudbursts and strong cores, 90 minutes ahead · Experimental';
+    const u = beamUntested();   // 1.1: BEAM where it was never trained or tested: EXPERIMENTAL, first thing on the card
+    noteEl.textContent = `BEAM · lightning, hail, cloudbursts and strong cores, 90 minutes ahead${xpWords()}`;
     if (!B) { sumEl.textContent = 'BEAM will run on this phone. Until then: see what it showed on real storms near Wallowa County.'; action.append(ex); return; }
     const col = mk('div', 'bm-live'), row = mk('div', 'bm-live-btns'); action.append(col);
+    if (u) col.append(mk('p', 'nc-flag bm-flag untested', u.line));
     { const c = beamCant(); if (c) { sumEl.textContent = `BEAM can’t run on this phone (${c.reason}). See what it showed on real storms near Wallowa County.`; row.append(ex); col.append(row); return; } }   // 1.0.3: as DGMR and StormScope say it
     if (!B.ready()) {
       const d = B.dl(), g = btn('nc-btn', d && d.running ? `Downloading · ${Math.floor(100 * (d.pct || 0))}%` : `Get BEAM · ${MB(B.size()).replace(' ', ' ')}`);
@@ -946,9 +1018,10 @@ export function createNowcastView(app) {
     if (!(globalThis.navigator && navigator.gpu)) { sumEl.textContent = 'BEAM needs a browser with WebGPU (Safari on iOS 26 or later, or Chrome on Android 12 or later).'; row.append(ex); col.append(row); return; }
     const f = beamFresh() ? BL.frame : null;
     card.classList.toggle('bm-card', !!f);   // the time control first, BEAM's controls under it
-    sumEl.textContent = f ? beamHere(f, p) : 'BEAM forecasts lightning, hail, cloudbursts and strong cores for the next 90 minutes over the Inland Northwest, worked out on this phone.';
+    sumEl.textContent = f ? beamHere(f, p) : u ? 'BEAM forecasts lightning, hail, cloudbursts and strong cores for the next 90 minutes, worked out on this phone. Here it runs as an experiment.'
+      : 'BEAM forecasts lightning, hail, cloudbursts and strong cores for the next 90 minutes over the Inland Northwest, worked out on this phone.';
     sumEl.textContent += seeAbove;
-    if (BL.frame) { const age = Math.round((Date.now() - BL.frame.issue) / 60e3); noteEl.textContent = `BEAM · ${clock(BL.frame.t0)} radar · ${age > 1 ? `${age} min old` : 'just now'}${f ? '' : ': too old, run it again'} · Experimental`; }
+    if (BL.frame) { const age = Math.round((Date.now() - BL.frame.issue) / 60e3); noteEl.textContent = `BEAM · ${clock(BL.frame.t0)} radar · ${age > 1 ? `${age} min old` : 'just now'}${f ? '' : ': too old, run it again'}${xpWords()}`; }
     for (const x of flagWords(BL.info, { clock })) col.append(mk('p', 'nc-flag bm-flag ' + x.kind, x.text));
     if (BL.err) col.append(mk('p', 'nc-flag bm-flag error', BL.err));
     if (f) {   // the hazard on the map (the time control picks the half-hour)
@@ -1046,11 +1119,11 @@ export function createNowcastView(app) {
     let { day, time } = whenWords(it.t, { now: Date.now(), isNow, clock }), tag = '', cls = '', vt = '';
     if (it.kind === 'beam') {   // v009
       const w = BIN_WORDS[it.k]; day = w.charAt(0).toUpperCase() + w.slice(1); time = `to ${clock(it.t)}`;
-      tag = `BEAM · chance of ${headWord(BL.head)}${none(it.k)} · Experimental`; vt = `${clock(it.t)}, BEAM ${w}`;
+      tag = `BEAM · chance of ${headWord(BL.head)}${none(it.k)}${xpWords()}`; vt = `${clock(it.t)}, BEAM ${w}${beamUntested() ? ', EXPERIMENTAL, not tested here' : ''}`;   // 1.1: EXPERIMENTAL where untested (screen readers too)
     } else if (it.kind === 'nowcast' && S.model === 'beam') {   // v011: the rain nowcast under BEAM's half-hour
       const rn = S.run.spec && S.run.spec.model === 'stormscope' ? 'StormScope' : 'DGMR';
-      tag = it.bk != null ? `${rn} rain · BEAM ${headWord(BL.head)}, ${BIN_WORDS[it.bk]}${none(it.bk)} · Experimental` : `${rn} rain · past BEAM’s 90 min · Experimental`;
-      vt = `${clock(it.t)}, nowcast${it.bk != null ? `, BEAM ${BIN_WORDS[it.bk]}` : ''}`;
+      tag = it.bk != null ? `${rn} rain · BEAM ${headWord(BL.head)}, ${BIN_WORDS[it.bk]}${none(it.bk)}${xpWords()}` : `${rn} rain · past BEAM’s 90 min · Experimental`;
+      vt = `${clock(it.t)}, nowcast${it.bk != null ? `, BEAM ${BIN_WORDS[it.bk]}${beamUntested() ? ', EXPERIMENTAL, not tested here' : ''}` : ''}`;
     } else if (it.kind === 'nowcast') {
       tag = S.mode === 'chance' ? `Nowcast · chance over ${S.thr} mm/h · Experimental` : S.mode === 'one' || S.run.members < 2 ? 'Nowcast · one possible future · Experimental' : `Nowcast · average of ${S.run.members} runs · Experimental`;
       vt = `${clock(it.t)}, nowcast`;
@@ -1078,7 +1151,7 @@ export function createNowcastView(app) {
   // then on (a stalled read never stops the loop)
   const PLAY_WAIT = 8000;
   // v020: the forecast maps' items are 15 minutes apart: 250 ms a step plays the 18 hours (72 steps) in ~18 s, as the hourly loop took
-  // ~14 s at 750 ms an hour. Measured in Edge (software rendering, tests/v020_subh_edge_test.mjs): steps already on the phone play at a
+  // ~14 s at 750 ms an hour. Measured in Edge (software rendering): steps already on the phone play at a
   // median 257 ms (p90 260); a step still loading is waited for (PLAY_WAIT)
   const FIELD_STEP_MS = 250;
   function tick() {
@@ -1116,7 +1189,7 @@ export function createNowcastView(app) {
     if (!S.open) return;
     if (S.example) { exChanged(); return; }   // v018 examples: the card holds the example
     renderCard();
-    fold.setKey(sumEl.textContent || noteEl.textContent || '');
+    fold.setKey((S.model === 'beam' && beamUntested() ? 'EXPERIMENTAL · ' : '') + (sumEl.textContent || noteEl.textContent || ''));   // 1.1: the folded card says it too (its first sentence is all it shows)
     const pr = S.running || BL.run || S.rainRun; cardProg.hidden = !pr; if (pr) cardProg.style.transform = `scaleX(${Math.max(0.02, pr.frac || 0).toFixed(3)})`;
     paintFab(); paintLegend();
   }
@@ -1246,7 +1319,7 @@ export function createNowcastView(app) {
   // v019: while keptKnown looks for an older phone's saved map, Wallowa's switch is not written (an "off" written then would hide that map)
   function saveLayers() { lsSet({ preset: S.preset, layers: keptAsking ? Object.assign({}, S.layers, { offline: undefined }) : S.layers, mode: S.mode, thr: S.thr, members: S.members, wide: S.wide, loopMin: S.loopMin, model: S.model, ssFresh: S.ssFresh, basemap: S.basemap, keep: S.keep, fmap: S.fmap, fmapOn: S.fmapOn, satMode: S.satMode }); }
   /** v014: a layer the active county has no data for yet: its switch, off, saying so */
-  function notYet(label, sub = `Not in the app yet for ${county.short}`) { const l = sw(label, false, () => {}, sub); const i = l.querySelector('input'); i.disabled = true; l.classList.add('nc-sw-na'); return l; }
+  function notYetSw(label, sub = `Not in the app yet for ${county.short}`) { const l = sw(label, false, () => {}, sub); const i = l.querySelector('input'); i.disabled = true; l.classList.add('nc-sw-na'); return l; }
   /** v008: a model picked (the chip, or Settings' "Use on the map") */
   function pickModel(id) {
     if (!(S.fmap === 'precip' && S.fmapOn)) { S.fmap = 'precip'; S.fmapOn = true; S.layers.nowcast = true; syncFields(); }   // v018: a model picked = its Precipitation map back on
@@ -1260,6 +1333,7 @@ export function createNowcastView(app) {
   function openSettings(start) {
     if (!app.settings) return; picker.close();
     openSheet((b) => { settingsCtl = buildSettings(b, Object.assign({}, app.settings, { start, current: () => S.model, onUse: (id) => pickModel(id),
+      modelHere: (id) => (id === 'beam' ? beamUntested() : null),   // 1.1: BEAM's page where it was never tested
       fieldReport: (el) => fieldReport(el, null, false),   // FIELD REPORT (fieldkit): Settings › Field report
       bench: app.benchStep ? (el) => benchPage(el) : undefined,   // BENCH TEST: Settings › Bench test
       credits: () => creditsNode(), notes: [parcels ? CL.words.note : '', lands ? LANDS_NOTE : '', BM() ? ROADS_NOTE : ''].filter(Boolean), counties: countyHooks(),
@@ -1320,9 +1394,11 @@ export function createNowcastView(app) {
     paintLegend();
   }
   /** Layers › Map details: the presets, the basemap, roads, public land, lot lines, My layers, water / fire / farm, NWS warnings, my
-   *  location, the county map saved on this phone (Settings › Counties for the others) */
+   *  location, the county map saved on this phone (Settings › Counties for the others). 1.1: a county offering only the layers that need no
+   *  data of its own (counties.js basic) shows no "not in the app yet" switches */
   function mapDetails(b) {
     let pp = null;
+    const notYet = (label, sub) => (county && county.basic ? '' : notYetSw(label, sub));
     const v8sw = (k, label, sub) => sw(label, S.layers[k], (v) => { S.layers[k] = v; S.preset = presetMatching(S.layers); saveLayers(); v008On(); if (pp) pp.setCurrent(S.preset); render(); }, sub);   // v008On: 1.0.3 the drainages list too
     if (BM()) {
       pp = createPresetPicker({ current: presetMatching(S.layers), onPick: (p) => applyPreset(p.id) }); b.append(pp);   // v008: the presets
@@ -1473,7 +1549,7 @@ export function createNowcastView(app) {
       h.append(t, nb); b.append(h);
       const nx = mk('div', 'nc-fc-now');
       const s = S.model !== 'beam' && S.run ? summaryAt(S.run, p.lat, p.lon) : null, bh = S.model === 'beam' && beamFresh() ? beamHere(BL.frame, p) : '';   // v009
-      nx.append(mk('p', 'nc-sub', bh ? 'Next 90 minutes · BEAM · Experimental' : 'Next 90 minutes · Nowcast · Experimental'), mk('p', null, bh || (s ? s.text : inConus(p.lat, p.lon) ? 'Outside the nowcast area. "Nowcast here" works it out on this phone.' : 'The nowcast covers the lower 48 states only.')));
+      nx.append(mk('p', 'nc-sub', bh ? `Next 90 minutes · BEAM${beamUntested() ? ' · EXPERIMENTAL, not tested here' : ' · Experimental'}` : 'Next 90 minutes · Nowcast · Experimental'), mk('p', null, bh || (s ? s.text : inConus(p.lat, p.lon) ? 'Outside the nowcast area. "Nowcast here" works it out on this phone.' : 'The nowcast covers the lower 48 states only.')));
       if (s && s.snowNote) nx.append(mk('p', 'footnote', s.snowNote));
       const al = mk('div', 'nc-fc-alerts'), list = mk('div', 'nc-fc-list');
       list.append(mk('p', 'footnote', 'Getting the forecast…'));
@@ -1511,8 +1587,10 @@ export function createNowcastView(app) {
   function openInfo() {
     openSheet((b) => {
       b.append(mk('h2', 'nc-h', 'About this map'));
-      b.append(mk('p', 'nc-exp', (S.model === 'beam' ? (B ? 'Experimental · BEAM, made for this app, runs on this phone (hail shown recalibrated; storm cones in the example storms only)' : 'Experimental · BEAM, made for this app (example storms until it runs on this phone)') : S.model === 'stormscope' ? 'Experimental · NVIDIA StormScope, trained on the central and eastern US' : DGMR.label)), mk('p', null, OFFICIAL));
-      if (S.model === 'beam' && B) b.append(mk('p', 'footnote', 'BEAM live: the chance of each hazard in the next 0–30, 30–60 and 60–90 minutes (the time control), over the newest radar; the line is BEAM’s frozen warning level. Hail is shown recalibrated (the chance it really came, from the blind tests); the others as the model gives them. Storm cones are in the example storms only: a live cone needs each storm tracked from run to run.'));   // v009
+      const ux = S.model === 'beam' ? beamUntested() : null;   // 1.1: BEAM where it was never tested
+      b.append(mk('p', 'nc-exp', (S.model === 'beam' ? (ux ? `${ux.line} BEAM, made for this app, runs on this phone (hail shown as the model gives it here; storm cones in the example storms only)` : B ? 'Experimental · BEAM, made for this app, runs on this phone (hail shown recalibrated; storm cones in the example storms only)' : 'Experimental · BEAM, made for this app (example storms until it runs on this phone)') : S.model === 'stormscope' ? 'Experimental · NVIDIA StormScope, trained on the central and eastern US' : DGMR.label)), mk('p', null, OFFICIAL));
+      if (S.model === 'beam' && B) b.append(mk('p', 'footnote', ux ? 'BEAM live: the chance of each hazard in the next 0–30, 30–60 and 60–90 minutes (the time control), over the newest radar; the line is BEAM’s frozen warning level, set in the Inland Northwest. Here every hazard is shown as the model gives it: its hail recalibration came from blind tests in the Inland Northwest. Storm cones are in the example storms only.'
+        : 'BEAM live: the chance of each hazard in the next 0–30, 30–60 and 60–90 minutes (the time control), over the newest radar; the line is BEAM’s frozen warning level. Hail is shown recalibrated (the chance it really came, from the blind tests); the others as the model gives them. Storm cones are in the example storms only: a live cone needs each storm tracked from run to run.'));   // v009
       const how = btn('nc-link', 'How accurate is this?'); how.onclick = () => openAccuracy(); b.append(how);
       const frl = btn('nc-link', 'Send a field report: what you see here'); frl.onclick = () => openFieldReport(); b.append(frl);   // FIELD REPORT (fieldkit)
       const now = onScreenCredits(); if (now) b.append(mk('p', 'nc-sub', 'On the map now'), mk('p', 'footnote', now));   // v008: was the map's corner line
@@ -1524,7 +1602,7 @@ export function createNowcastView(app) {
     }, 'info');
   }
   function openAccuracy() {
-    const m = MODELS.find((x) => x.id === S.model), A = accuracyOf(S.model, m);   // 1.0.3: the model picked, not always DGMR
+    const m = MODELS.find((x) => x.id === S.model), A = accuracyOf(S.model, m, { untested: S.model === 'beam' ? beamUntested() : null });   // 1.0.3: the model picked, not always DGMR; 1.1: no BEAM scores where it was never tested
     openSheet((b) => {
       b.append(mk('h2', 'nc-h', 'How accurate is this?'));
       if (m) b.append(mk('p', 'nc-sub', m.long || m.name));
@@ -1584,6 +1662,7 @@ export function createNowcastView(app) {
     syncCounty();   // v014: a place in another county: its layers come with it
     loadRun(); loadWarnings(); if (moved) loadRadar(); ssKeepFresh(); render();   // v011: the old frames stay until the new place's come in
   }
+  beamReady = true;   // 1.1: from here a county change switches BEAM's region (beamRegionTo)
   return {
     get shown() { return S.open; },
     /** open the screen; o: { lat, lon, label, run (id), sheet: 'forecast' } */
@@ -1597,6 +1676,7 @@ export function createNowcastView(app) {
       ssKeepFresh();   // v057: the layers start the moment the screen opens
       if (o.run) { const r = await getRun(o.run); if (r) setRun(r); } else await loadRun();
       if (S.model === 'beam') await beamRestore();   // v011: the last BEAM run, while it is still within its 90 minutes
+      else if (B) beamLegacy();   // 1.1: 1.0.3's run record goes on the first open, whichever model is on the map
       render(); loadWarnings(); follow();
       if (S.layers.clouds) cloudsOn();
       await loadRadar(Date.now() - S.loadedAt > 4 * 60e3);

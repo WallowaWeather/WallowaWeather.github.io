@@ -5,8 +5,8 @@
 //   const r = await prepareStormScope({ lat, lon, t0, grid, signal, onProgress })
 //   -> { cond: Float32Array [72*H*W], valid: Uint8Array [H*W], cz: Float32Array [9*2*H*W], mean: [2], std: [2], rope_cos, rope_sin,
 //        tile: {y0, y1, x0, x1, h, w}, t0, bytes: {mrms, goes, glm}, ms: {mrms, goes, glm, cond}, files: {...} }
-// The 72 channels are exactly StormScopeMRMS.build_condition's order (the first half of StormScopeBase._forward, as phone_pack.py's
-// condition_of): [0..47] GOES (lead-major: t-50 abi01c .. abi13c, ..., t0) | [48..59] MRMS refc, refc_base per lead |
+// The 72 channels are exactly StormScopeMRMS.build_condition's order (the first half of StormScopeBase._forward):
+// [0..47] GOES (lead-major: t-50 abi01c .. abi13c, ..., t0) | [48..59] MRMS refc, refc_base per lead |
 // [60..65] GLM log1p per lead | 66 lat | 67 lon | 68 cos-zenith(t0) | 69 cos-zenith(t0+10) | 70 nexrad_proximity | 71 topo.
 // cz[s] = the two cos-zenith maps for forecast step s+1 (t0 + 10 s and t0 + 10 (s+1)). Pure ES module (browser + Node 18+).
 import { loadGrid, tileLatLon, cutTile } from './grid.js';

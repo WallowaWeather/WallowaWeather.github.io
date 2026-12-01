@@ -28,10 +28,15 @@ export const SKILL = {
 
 /** 1.0.3: "How accurate is this?" for the model on the map (1.0.2 showed DGMR's scores whichever was picked). id: the model's id; m: its
  *  models_info.js entry. DGMR: the scores above. BEAM: its blind tests, the same lines as its Settings page. StormScope: no scores of
- *  ours yet, so it says so and gives what is known. -> { intro: [], lists: [{ title, items }], tables: [], outro: [] } */
-export function accuracyOf(id, m) {
+ *  ours yet, so it says so and gives what is known. -> { intro: [], lists: [{ title, items }], tables: [], outro: [] }
+ *  1.1: o.untested = BEAM on a region it was never trained or tested on ({ line }: models_info.js untestedLine): no scores at all */
+export function accuracyOf(id, m, o = {}) {
   const follow = SKILL.outro[SKILL.outro.length - 1];
   if (id === 'dgmr' || !m) return Object.assign({ lists: [] }, SKILL);
+  if (id === 'beam' && o.untested) {
+    return { intro: [o.untested.line, 'Its blind-test scores were measured in the Inland Northwest only: they do not apply here, and this app has no measured accuracy for it here.'],
+      lists: [], tables: [], outro: [follow] };
+  }
   if (id === 'beam') {
     return { intro: [`${m.name}’s scores come from blind tests on storm days it never saw, scored once, with its warning levels fixed before the test.`],
       lists: [{ title: 'Where it did well', items: m.strengths || [] }, { title: 'Where it did not', items: m.weaknesses || [] }], tables: [],

@@ -21,7 +21,8 @@ const clock = () => (globalThis.performance || Date).now();
 
 /**
  * name: 'radar' | 'glm' | 'abi' | 'hrrr'.  t0: Date | ms (a 10-minute mark).
- * opts: plain data, per builder: radar { concurrency }, hrrr { envHour, envAnchor, envStep, fallback, concurrency }, all { now }.
+ * opts: plain data, per builder: radar { concurrency }, hrrr { envHour, envAnchor, envStep, fallback, concurrency }, all { now, region }
+ *   (region: regions.js - an id, or a region of the caller's own as plain data; default the Inland Northwest).
  * env: { fetch (meteredFetch), cache, signal }.
  * -> { name, ch, ok, missing, urls (count), bytes (builder's own count), net: { requests, bytes }, ms, extra: {...} }
  */
@@ -29,6 +30,7 @@ export async function runBuilder(name, t0, opts = {}, env = {}) {
   const T0 = new Date(+t0), tag = `${name}#${++seq}`, f = env.fetch && env.fetch.tagged ? env.fetch.tagged(tag) : env.fetch;
   const base = { fetch: f, cache: env.cache || undefined, signal: env.signal };
   if (opts.now != null) base.now = +opts.now;
+  if (opts.region != null) base.region = opts.region;
   const t = clock();
   let r;
   if (name === 'radar') r = await buildRadar(T0, { ...base, concurrency: opts.concurrency || 2 });

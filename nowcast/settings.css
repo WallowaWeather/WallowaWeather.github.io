@@ -80,6 +80,10 @@
 .st .st-cname { font-size: 16px; line-height: 21px; font-weight: 600; }
 .st .st-cstat { margin: -4px 0 0; font-size: 13px; line-height: 18px; color: var(--text-2); text-wrap: pretty; }
 .st .st-cstat.st-k-ready { color: var(--ok); }
+/* 1.1: a county's note (BEAM untested there), its "Show it on the map"; a model never tested where the map is */
+.st .st-cnote { margin: -4px 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--warn); text-wrap: pretty; }
+.st-card .st-cgo { align-self: flex-start; }
+.st .st-exp.st-untested { border-radius: var(--r-sm, 12px); text-wrap: pretty; }
 .st-sw { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font-size: 15px; line-height: 20px; cursor: pointer; }
 .st-sw input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 

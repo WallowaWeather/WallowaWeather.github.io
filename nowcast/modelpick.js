@@ -10,8 +10,10 @@ import { MODELS, modelIcon, glyph, statusText, EXPERIMENTAL } from './models_inf
 let seq = 0;
 const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
 
-/** -> { el, setCurrent(id), refresh(), open(), close(), get isOpen, get current } */
-export function createModelPicker({ models = MODELS, current = null, onPick = () => {}, statusOf = () => ({}), onAbout = null, doc = document } = {}) {
+/** -> { el, setCurrent(id), refresh(), open(), close(), get isOpen, get current }
+ *  1.1: noteOf(id) -> null | { tag, line }: a model shown where it was never tested (BEAM in Southern California): the chip carries the
+ *  tag, its row in the list the line */
+export function createModelPicker({ models = MODELS, current = null, onPick = () => {}, statusOf = () => ({}), onAbout = null, noteOf = () => null, doc = document } = {}) {
   const mk = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const uid = 'mp' + (++seq);
   let cur = models.some((m) => m.id === current) ? current : models[0].id, isOpen = false, active = 0;
@@ -19,8 +21,9 @@ export function createModelPicker({ models = MODELS, current = null, onPick = ()
   const el = mk('div', 'mp');
   const chip = mk('button', 'mp-chip'); chip.type = 'button';
   chip.setAttribute('aria-haspopup', 'listbox'); chip.setAttribute('aria-expanded', 'false'); chip.setAttribute('aria-controls', uid + '-list');
-  const chipIc = mk('span', 'mp-chip-ic'), chipName = mk('span', 'mp-chip-name'), chipPct = mk('span', 'mp-chip-pct');
-  chip.append(chipIc, chipName, chipPct, glyph('chevUp', 'mp-chev', 12, doc));
+  const chipIc = mk('span', 'mp-chip-ic'), chipName = mk('span', 'mp-chip-name'), chipPct = mk('span', 'mp-chip-pct'), chipTag = mk('span', 'mp-chip-tag');
+  chipTag.hidden = true;
+  chip.append(chipIc, chipName, chipTag, chipPct, glyph('chevUp', 'mp-chev', 12, doc));
   const scrim = mk('div', 'mp-scrim'); scrim.hidden = true;   // a tap outside lands here and only closes (the map underneath never sees it)
   const pop = mk('div', 'mp-pop'); pop.id = uid + '-pop';
   const head = mk('p', 'mp-head', 'Forecast model'); head.id = uid + '-head';
@@ -34,26 +37,30 @@ export function createModelPicker({ models = MODELS, current = null, onPick = ()
   const rows = models.map((m, i) => {
     const li = mk('li', 'mp-opt'); li.id = `${uid}-${m.id}`; li.setAttribute('role', 'option'); li.tabIndex = -1; li.dataset.model = m.tint || m.id;
     const tile = mk('span', 'mp-tile'); tile.append(modelIcon(m, 'mp-ic', 22, doc));
-    const txt = mk('span', 'mp-txt'), top = mk('span', 'mp-name'), st = mk('span', 'mp-st');
-    top.append(mk('b', null, m.name), st); txt.append(top, mk('span', 'mp-line', m.short));
+    const txt = mk('span', 'mp-txt'), top = mk('span', 'mp-name'), st = mk('span', 'mp-st'), note = mk('span', 'mp-line mp-untested');
+    note.hidden = true;
+    top.append(mk('b', null, m.name), st); txt.append(top, mk('span', 'mp-line', m.short), note);
     const ck = mk('span', 'mp-ck'); ck.append(glyph('check', 'mp-gl', 18, doc));
     li.append(tile, txt, ck);
     li.addEventListener('click', () => pick(m.id));
     li.addEventListener('pointermove', () => { if (active !== i) focusRow(i, false); });
     list.append(li);
-    return { m, li, st };
+    return { m, li, st, note };
   });
+  const noteFor = (id) => { try { return noteOf(id) || null; } catch (e) { return null; } };
 
   function paintChip() {
-    const m = models.find((x) => x.id === cur), s = statusText(statusOf(cur), m);
+    const m = models.find((x) => x.id === cur), s = statusText(statusOf(cur), m), n = noteFor(cur);
     chipIc.textContent = ''; chipIc.append(modelIcon(m, 'mp-ic', 20, doc)); chip.dataset.model = m.tint || m.id;
     chipName.textContent = m.name; chipPct.textContent = s.kind === 'busy' ? ` ${Math.floor(100 * ((statusOf(cur) || {}).pct || 0))}%` : '';
-    chip.setAttribute('aria-label', `Forecast model: ${m.name}${s.kind === 'busy' ? `, ${s.text}` : ''}. Change`);
+    chipTag.hidden = !n; chipTag.textContent = n ? n.tag : '';
+    chip.setAttribute('aria-label', `Forecast model: ${m.name}${n ? `, ${n.line}` : ''}${s.kind === 'busy' ? `, ${s.text}` : ''}. Change`);
   }
   function refresh() {
     for (const r of rows) {
-      const s = statusText(statusOf(r.m.id), r.m);
+      const s = statusText(statusOf(r.m.id), r.m), n = noteFor(r.m.id);
       r.st.textContent = s.text; r.st.className = 'mp-st mp-k-' + s.kind;
+      r.note.hidden = !n; r.note.textContent = n ? n.line : '';
       r.li.setAttribute('aria-selected', r.m.id === cur ? 'true' : 'false');
     }
     paintChip();

@@ -37,7 +37,7 @@ export function chanceLut(ramp) {
   }
   return lut;
 }
-/** v018 examples (Josh: no change of look for the example storms): the recorded radar is reflectivity (stored dBZ + 32); today's radar is
+/** v018 examples (no change of look for the example storms): the recorded radar is reflectivity (stored dBZ + 32); today's radar is
  *  a rain rate in the map's own colours. A table turns each stored value into the map's rain-rate code - Marshall-Palmer, Z = 200 R^1.6,
  *  from 15 dBZ as before (about 0.3 mm/h) - so the example's radar is drawn exactly like today's: the same colours, full opacity */
 export const DBZ_RATE = (() => {
@@ -224,7 +224,7 @@ export function createBeamLayers(map) {
   };
 }
 
-/** the recorded-storm player. v018 examples (Josh: the app must not switch look for the example storms): no panel of its own - the view
+/** the recorded-storm player. v018 examples (the app keeps its look for the example storms): no panel of its own - the view
  *  draws what ui() describes in its own time bar and folding card (exampleui.js), as for the live map. It keeps the storm's frames, the
  *  hazard shown, the switches, the map's layers and the framing of the storm's cone.
  *  createBeamPlayer({ map, space: () => ({ w, h, top, bottom }) (the map's free room), onChange, onAreas, onExit, toast }) */

@@ -6,18 +6,29 @@
 // (t0 + 9 min), the four NOAA inputs read and decoded in a worker, the trained fallbacks and their flags, six members in 16-bit floats.
 // Hail is shown through the backtest's frozen recalibration (data/beam_recal.json); the warning outlines stay at the raw frozen levels.
 // Not here: the storm cones (they need each cell tracked from run to run; the example storms have them).
-//   const m = beamModel({ packUrl });  await m.download({ onProgress });  const { frame, info } = await m.run({ onProgress, signal });
+// 1.1: regions (nowcast/beam/runner/regions.js): a run is for one region - the Inland Northwest BEAM was trained on, or Southern
+// California, where it was never trained or tested (EXPERIMENTAL). Its frame, map grid and result carry the region;
+// the hail recalibration (fitted on the Inland Northwest's blind tests) is used only where BEAM was trained: elsewhere hail shows raw.
+//   const m = beamModel({ packUrl });  await m.download({ onProgress });  const { frame, info } = await m.run({ onProgress, signal, region });
 //   m.on('result', ({ frame, info }) => ...);  m.release();   // every GPU buffer and the input worker go
 'use strict';
 import { WeightStore } from '../engine/core/store.js';
 import { hrrrIJ, hrrrLatLon } from './stormscope/lcc.js';
 import { HEADS, warnAreas } from './beam.js';
 import { tunedPicks } from './tune/tune.js';   // SPEED TUNE: BEAM's tuned conv tiles (BeamNet opts.tiles)
+import { REGIONS, regionOf, deadline, STATIC_TIMEOUT_MS } from './beam/runner/regions.js';   // 1.1
 
 const MIN = 60e3;
 export const BEAM_DIR = 'nowcast/beam';
-/** BEAM's frame in the full HRRR grid (rows from the south) and its maps: map = 4 x bin + head (the pack's model.outputs) */
+/** the Inland Northwest's frame in the full HRRR grid (rows from the south) and its maps: map = 4 x bin + head (the pack's model.outputs);
+ *  1.1: every region's frame is in regions.js (frameOf) */
 export const FRAME = { row0: 689, col0: 260, size: 304 };
+const frameOf = (region) => (region == null || region === 'inw' ? FRAME : regionOf(region).frame);
+/** 1.1: a region in a few facts for the screens: { id, name, trained, placeholder (its static channels are not delivered yet) } */
+export function beamRegion(id) {
+  const r = REGIONS[id] && Object.prototype.hasOwnProperty.call(REGIONS, id) ? REGIONS[id] : REGIONS.inw;
+  return { id: r.id, name: r.name, trained: !!r.trained, placeholder: !!(r.static && r.static !== 'pack' && r.static.placeholder) };
+}
 export const HEAD_ORDER = ['hail', 'core', 'lightning', 'rain'];
 export const BINS = [[0, 30], [30, 60], [60, 90]];
 export const BIN_WORDS = ['next 30 min', '30–60 min', '60–90 min'];
@@ -32,15 +43,17 @@ const N = FRAME.size * FRAME.size;
 const err = (code, message) => Object.assign(new Error(message), { code });
 
 // ------------------------------------------------------------------------------------------------ the map grid
-/** the lat / lon grid the frame is drawn on (about 3 km, like the frame): its box holds the whole frame; idx[cell] = the frame pixel
- *  (row from the south * 304 + column) nearest the cell's centre, or -1 outside the frame. Made once. */
-let GRID = null;
-export function liveGrid() {
-  if (GRID) return GRID;
-  const S = FRAME.size, dlat = 0.025, dlon = 0.035;
+/** the lat / lon grid a region's frame is drawn on (about 3 km, like the frame): its box holds the whole frame; idx[cell] = the frame
+ *  pixel (row from the south * 304 + column) nearest the cell's centre, or -1 outside the frame. Made once per region (default the
+ *  Inland Northwest). */
+const GRIDS = new Map();
+export function liveGrid(region = 'inw') {
+  const F = frameOf(region), key = `${F.row0},${F.col0}`;
+  if (GRIDS.has(key)) return GRIDS.get(key);
+  const S = F.size, dlat = 0.025, dlon = 0.035;
   let s = 90, n = -90, w = 180, e = -180;
   for (let k = 0; k <= S; k++) for (const [i, j] of [[k, 0], [k, S], [0, k], [S, k]]) {
-    const p = hrrrLatLon(FRAME.col0 - 0.5 + i, FRAME.row0 - 0.5 + j);
+    const p = hrrrLatLon(F.col0 - 0.5 + i, F.row0 - 0.5 + j);
     s = Math.min(s, p.lat); n = Math.max(n, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon);
   }
   const top = Math.ceil(n / dlat) * dlat, left = Math.floor(w / dlon) * dlon;
@@ -48,17 +61,18 @@ export function liveGrid() {
   for (let r = 0; r < rows; r++) {
     const lat = top - (r + 0.5) * dlat;
     for (let c = 0; c < cols; c++) {
-      const q = hrrrIJ(lat, left + (c + 0.5) * dlon), fr = Math.round(q.j - FRAME.row0), fc = Math.round(q.i - FRAME.col0);
+      const q = hrrrIJ(lat, left + (c + 0.5) * dlon), fr = Math.round(q.j - F.row0), fc = Math.round(q.i - F.col0);
       idx[r * cols + c] = fr >= 0 && fr < S && fc >= 0 && fc < S ? fr * S + fc : -1;
     }
   }
-  GRID = { top: +top.toFixed(6), left: +left.toFixed(6), dlat, dlon, rows, cols, idx };
-  return GRID;
+  const g = { top: +top.toFixed(6), left: +left.toFixed(6), dlat, dlon, rows, cols, idx };
+  GRIDS.set(key, g);
+  return g;
 }
-/** lat / lon -> the frame pixel (row from the south * 304 + column), or -1 outside */
-export function framePixel(lat, lon) {
-  const q = hrrrIJ(lat, lon), r = Math.round(q.j - FRAME.row0), c = Math.round(q.i - FRAME.col0);
-  return r >= 0 && r < FRAME.size && c >= 0 && c < FRAME.size ? r * FRAME.size + c : -1;
+/** lat / lon -> the frame pixel of a region (row from the south * 304 + column; default the Inland Northwest), or -1 outside */
+export function framePixel(lat, lon, region = 'inw') {
+  const F = frameOf(region), q = hrrrIJ(lat, lon), r = Math.round(q.j - F.row0), c = Math.round(q.i - F.col0);
+  return r >= 0 && r < F.size && c >= 0 && c < F.size ? r * F.size + c : -1;
 }
 
 /** the hail recalibration: raw chance -> the chance to show (100 bins of 1 %); null table = shown raw */
@@ -68,14 +82,16 @@ export function recalOf(tables, condition) {
 }
 
 /**
- * a run's maps on the map grid. res: runBeam's result (mean: Float32Array 12 x 304 x 304, t0, condition, flags...); tables: beam_recal.json's.
- * -> { id, t0, issue, made, grid, condition, raw: { head: [Uint8Array x 3] } (round(255 x chance): the outlines and warning areas),
- *      show: { head: [Uint8Array x 3] } (what is coloured: hail recalibrated, the others = raw), recal (bool), max: { head: chance }, info }
+ * a run's maps on the map grid. res: runBeam's result (mean: Float32Array 12 x 304 x 304, t0, condition, flags, region...); tables:
+ * beam_recal.json's (1.1: used only where BEAM was trained; a region it never saw shows hail raw).
+ * -> { id, t0, issue, made, region, trained, grid, condition, raw: { head: [Uint8Array x 3] } (round(255 x chance): the outlines and warning
+ *      areas), show: { head: [Uint8Array x 3] } (what is coloured: hail recalibrated, the others = raw), recal (bool), max: { head: chance }, info }
  */
 export function liveFrame(res, tables = null, info = null) {
-  const g = liveGrid(), cells = g.rows * g.cols, mean = res.mean;
+  const region = res.region || 'inw', trained = beamRegion(region).trained;
+  const g = liveGrid(region), cells = g.rows * g.cols, mean = res.mean;
   if (!mean || mean.length !== 12 * N) throw new Error('BEAM: no maps in this run');
-  const hailMap = recalOf(tables, res.condition), raw = {}, show = {}, max = {};
+  const hailMap = trained ? recalOf(tables, res.condition) : null, raw = {}, show = {}, max = {};
   HEAD_ORDER.forEach((h, hi) => {
     raw[h] = []; show[h] = []; let mx = 0;
     for (let b = 0; b < 3; b++) {
@@ -91,7 +107,7 @@ export function liveFrame(res, tables = null, info = null) {
     max[h] = h === 'hail' && hailMap ? hailMap(mx) : mx;
   });
   const t0 = +res.t0;
-  return { id: res.id || 'beam-' + t0, t0, issue: t0 + ISSUE_AFTER_MIN * MIN, made: res.made || Date.now(), grid: g, condition: res.condition || 'visible',
+  return { id: res.id || 'beam-' + t0, t0, issue: t0 + ISSUE_AFTER_MIN * MIN, made: res.made || Date.now(), region, trained, grid: g, condition: res.condition || 'visible',
     raw, show, recal: !!hailMap, max, info: info || null };
 }
 
@@ -144,7 +160,8 @@ export function flagWords(info, { clock = (t) => new Date(t).toISOString().slice
 
 /** the small summary of a run kept for the card and Diagnostics (no maps) */
 export function runInfo(res) {
-  return { id: res.id, t0: res.t0, made: res.made, ok: !!res.ok, degraded: !!res.degraded, pending: !!res.pending, retryAt: res.retryAt || null,
+  const region = res.region || 'inw';
+  return { id: res.id, t0: res.t0, made: res.made, region, trained: beamRegion(region).trained, ok: !!res.ok, degraded: !!res.degraded, pending: !!res.pending, retryAt: res.retryAt || null,
     condition: res.condition || 'visible', flags: (res.flags || []).map((f) => ({ kind: f.kind, text: f.text })),
     missing: (res.missing || []).filter((m) => m.kind !== 'info').slice(0, 12).map((m) => ({ src: m.src, what: m.what, kind: m.kind, why: String(m.why || '').slice(0, 140), retryAt: m.retryAt || null })),
     bytes: res.bytes || 0, requests: res.requests || 0, ms: res.ms ? { total: res.ms.total, inputs: res.ms.inputs, wait: res.ms.wait, model: res.ms.model } : null,
@@ -159,7 +176,7 @@ class BeamModel {
     this.opts = Object.assign({ packUrl: './pack/', powerPreference: 'high-performance', workers: 1 }, opts);
     if (!this.opts.packUrl.endsWith('/')) this.opts.packUrl += '/';
     this.store = new WeightStore(null, { base: this.opts.packUrl, dir: BEAM_DIR });
-    this.engine = null; this.pool = null; this.busy = false; this.last = null; this.lastInfo = null; this.fns = new Map(); this.tables = undefined;
+    this.engine = null; this.pool = null; this.busy = false; this.last = null; this.lastBy = {}; this.lastInfo = null; this.fns = new Map(); this.tables = undefined;
     this.state = 'idle';
   }
   on(n, f) { (this.fns.get(n) || this.fns.set(n, new Set()).get(n)).add(f); return () => this.fns.get(n).delete(f); }
@@ -197,7 +214,7 @@ class BeamModel {
     this.release(); const s = await this._open();
     await s.st.start(); await s.st.call('remove', { name: BEAM_DIR });
     s.state = { pack_version: s.m.pack_version, done: {} };
-    this.last = null; this.lastInfo = null;
+    this.last = null; this.lastBy = {}; this.lastInfo = null;
   }
   async _engine() {
     if (this.engine && this.engine.gpu && this.engine.gpu.lost) this.release();   // the graphics device was lost (Android: the app in the background): a fresh one
@@ -223,37 +240,49 @@ class BeamModel {
   info() { return this.engine && this.engine.info ? this.engine.info() : null; }
   async newestT0(now = Date.now()) { const R = await import('./beam/runner/run_beam.js'); return +R.newestRunnableT0(now); }
   async runnableAt(t0) { const R = await import('./beam/runner/run_beam.js'); return +R.runnableAt(new Date(+t0)); }
-  async _tables() {
-    if (this.tables !== undefined) return this.tables;
-    try { const r = await fetch(new URL('./data/beam_recal.json', import.meta.url)); this.tables = r.ok ? (await r.json()).tables || null : null; } catch (e) { this.tables = null; }
-    return this.tables;
+  /** the hail recalibration's tables (data/beam_recal.json). 1.1: read with the run's signal and a 30 s limit, and only a good read is
+   *  kept (a failed or stalled one was kept as "none" for the session, or held the run: the next run reads it again) */
+  async _tables(signal = null) {
+    if (this.tables) return this.tables;
+    const d = deadline(signal, STATIC_TIMEOUT_MS);
+    try {
+      const r = await fetch(new URL('./data/beam_recal.json', import.meta.url), { signal: d.signal });
+      const t = r.ok ? (await r.json()).tables || null : null;
+      if (t) this.tables = t;
+      return t;
+    } catch (e) {
+      if (signal && signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError', code: 'ABORTED' });
+      return null;   // this run shows hail raw; the next one tries again
+    } finally { d.done(); }
   }
   /**
    * one BEAM run -> { frame (liveFrame, or null when its inputs are not all posted yet: the last maps stay), info (runInfo) }; also emitted as 'result'.
    * o: { signal, onProgress({ phase, frac, text }), t0 (a frame time; default the newest runnable), stack (a saved 40 x 304 x 304 float16
-   * input stack, [ch][row][col]: the model only, nothing is downloaded), now }
+   * input stack, [ch][row][col]: the model only, nothing is downloaded), now, region (1.1: 'inw' (default) | 'socal'; its frame and static
+   * channels, regions.js), allowPlaceholder (tests only: a region whose static channels are still a placeholder may run) }
    */
   async run(o = {}) {
     if (this.busy) throw err('BUSY', 'BEAM is already running.');
+    const region = regionOf(o.region || 'inw').id;   // 1.1 (an unknown region throws here, before anything is read)
     this.busy = true;
     const prog = (p) => { try { if (o.onProgress) o.onProgress(p); } catch (e) { /* the caller's */ } };
     try {
       const s = await this._open(); if (!s.status().complete) throw err('NOT_DOWNLOADED', 'Download BEAM first.');
-      const engine = await this._engine(), tables = await this._tables();
+      const engine = await this._engine(), tables = await this._tables(o.signal);
       let res;
       if (o.stack) {
         prog({ phase: 'model', frac: 0.6, text: 'BEAM: working it out on this phone…' });
         if (!engine.loaded) await engine.load(s);
         const t = performance.now(), r = await engine.run(o.stack, { statics: 'stack', layout: 'chw' });
         const t0 = o.t0 != null ? +o.t0 : Date.now() - 10 * MIN, visible = o.stack[39 * N] === 0x3c00;
-        res = { id: 'beam-' + t0, t0, made: Date.now(), mean: r.mean, ok: true, degraded: !visible, pending: false, retryAt: null, condition: visible ? 'visible' : 'hidden',
+        res = { id: region === 'inw' ? 'beam-' + t0 : `beam-${region}-${t0}`, region, t0, made: Date.now(), mean: r.mean, ok: true, degraded: !visible, pending: false, retryAt: null, condition: visible ? 'visible' : 'hidden',
           flags: visible ? [] : [{ kind: 'radar-hidden', text: 'Radar unavailable: BEAM ran from satellite, lightning and HRRR only.' }], missing: [], bytes: 0, requests: 0,
           ms: { total: Math.round(performance.now() - t), inputs: 0, wait: 0, model: Math.round(performance.now() - t) }, replay: true };
       } else {
         const R = await import('./beam/runner/run_beam.js');
         if (!this.pool) this.pool = await R.makeInputPool({ workers: this.opts.workers });
         const done = new Set();
-        res = await R.runBeam({ pool: this.pool, engine, pack: s, signal: o.signal, t0: o.t0, now: o.now, onProgress: (p) => {
+        res = await R.runBeam({ pool: this.pool, engine, pack: s, signal: o.signal, t0: o.t0, now: o.now, region, allowPlaceholder: !!o.allowPlaceholder, onProgress: (p) => {
           if (p.phase === 'inputs') {
             if (/: (ok|incomplete)/.test(p.text || '')) done.add(p.src);
             const left = ['radar', 'glm', 'abi', 'hrrr'].filter((k) => !done.has(k)).map((k) => SRC_WORDS[k]);
@@ -265,7 +294,7 @@ class BeamModel {
       }
       const info = runInfo(res);
       const frame = res.mean ? liveFrame(res, tables, info) : null;
-      if (frame) this.last = frame;
+      if (frame) { this.last = frame; this.lastBy[region] = frame; }
       this.lastInfo = info;
       prog({ phase: 'done', frac: 1, text: 'BEAM: done' });
       const out = { frame, info };
